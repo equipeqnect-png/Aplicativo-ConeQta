@@ -23,6 +23,7 @@ interface DbSchema {
   users: any[];
   reviews?: any[];
   stories?: any[];
+  appProblemReports?: any[];
   deletedUserIds?: string[];
 }
 
@@ -33,8 +34,16 @@ const DEFAULT_DB: DbSchema = {
   users: [],
   reviews: [],
   stories: [],
+  appProblemReports: [],
   deletedUserIds: [],
 };
+
+function formatWhatsappWith55(raw?: string | null): string {
+  const digits = String(raw || "").replace(/\D/g, "").replace(/^0+/, "");
+  if (!digits) return "";
+  if (digits.startsWith("55") && digits.length >= 12) return digits;
+  return `55${digits}`;
+}
 
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -94,11 +103,7 @@ function buildProducerFromServerUser(user: any) {
     reviewCount: 0,
     certifications: [],
     phone: cleanPhone,
-    whatsapp: numericPhone
-      ? numericPhone.startsWith("55")
-        ? numericPhone
-        : `55${numericPhone}`
-      : "",
+    whatsapp: formatWhatsappWith55(user.whatsapp || cleanPhone),
     establishedYear: new Date().getFullYear(),
     harvestDays: ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"],
     deliveryMethods: ["Retirada no Local"],
@@ -127,6 +132,7 @@ function readDb(): DbSchema {
         users,
         reviews,
         stories,
+        appProblemReports: parsed.appProblemReports || [],
       };
     }
   } catch (err) {
@@ -185,7 +191,12 @@ app.put("/api/producers/:id", (req, res) => {
   const db = readDb();
   db.producers = db.producers || [];
   const index = db.producers.findIndex((p) => p.id === req.params.id);
-  const updatedProducer = { ...req.body, id: req.params.id };
+  const rawWhatsapp = req.body.whatsapp !== undefined ? req.body.whatsapp : req.body.phone;
+  const updatedProducer = {
+    ...req.body,
+    id: req.params.id,
+    ...(rawWhatsapp !== undefined ? { whatsapp: formatWhatsappWith55(rawWhatsapp) } : {}),
+  };
 
   if (index >= 0) {
     db.producers[index] = { ...db.producers[index], ...updatedProducer };
@@ -428,15 +439,10 @@ app.post("/api/auth/update-credentials", (req, res) => {
       (p: any) => p.id === targetProducerId || p.id === updatedRecord.id
     );
     if (pIdx >= 0) {
-      const numericPhone = String(nextPhone).replace(/\D/g, "");
       db.producers[pIdx] = {
         ...db.producers[pIdx],
         phone: nextPhone,
-        whatsapp: numericPhone
-          ? numericPhone.startsWith("55")
-            ? numericPhone
-            : `55${numericPhone}`
-          : "",
+        whatsapp: formatWhatsappWith55(nextPhone),
       };
     }
   }
@@ -613,6 +619,120 @@ app.delete("/api/stories/:id", (req, res) => {
   db.stories = (db.stories || []).filter((s: any) => s.id !== req.params.id);
   writeDb(db);
   res.json({ success: true });
+});
+
+// Helper: verify admin access from db.users or Supabase JWT for admin-only endpoints
+async function isRequestFromAdmin(req: express.Request, db: DbSchema): Promise<boolean> {
+  const adminUserId = String(req.headers["x-admin-user-id"] || "").trim();
+  const adminEmail = String(req.headers["x-admin-email"] || "").trim().toLowerCase();
+
+  if (
+    (adminUserId || adminEmail) &&
+    (db.users || []).some(
+      (u: any) =>
+        u.role === "admin" &&
+        ((adminUserId && u.id === adminUserId) || (adminEmail && String(u.email || "").toLowerCase() === adminEmail))
+    )
+  ) {
+    return true;
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  const rawUrl = (process.env.VITE_SUPABASE_URL || "").trim().replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
+  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
+  if (authHeader.startsWith("Bearer ") && rawUrl && anonKey) {
+    try {
+      const userResp = await fetch(`${rawUrl}/auth/v1/user`, {
+        headers: { Authorization: authHeader, apikey: anonKey },
+      });
+      if (userResp.ok) {
+        const authUser: any = await userResp.json();
+        if (authUser?.id) {
+          const profResp = await fetch(
+            `${rawUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(authUser.id)}&select=role`,
+            { headers: { Authorization: authHeader, apikey: anonKey } }
+          );
+          if (profResp.ok) {
+            const rows: any[] = await profResp.json();
+            if (Array.isArray(rows) && rows[0]?.role === "admin") {
+              return true;
+            }
+          }
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+// App Problem Reports (Public submission, strictly Admin-only viewing)
+app.post("/api/problem-reports", (req, res) => {
+  const db = readDb();
+  db.appProblemReports = db.appProblemReports || [];
+  const incoming = req.body || {};
+  const description = String(incoming.description || "").trim().slice(0, 2000);
+  if (!description) {
+    return res.status(400).json({ error: "Descreva o problema encontrado." });
+  }
+
+  const allowedCategories = new Set([
+    "erro_tecnico",
+    "cadastro_login",
+    "catalogo_produtos",
+    "perfil_fotos",
+    "outro",
+  ]);
+  const category = allowedCategories.has(incoming.category) ? incoming.category : "outro";
+
+  const report = {
+    id: String(incoming.id || `prob_${Date.now()}`),
+    reporterId: incoming.reporterId ? String(incoming.reporterId).slice(0, 120) : undefined,
+    reporterName: String(incoming.reporterName || "Usuário ConeQta").trim().slice(0, 120) || "Usuário ConeQta",
+    reporterEmail: incoming.reporterEmail ? String(incoming.reporterEmail).trim().slice(0, 160) : undefined,
+    reporterRole: incoming.reporterRole ? String(incoming.reporterRole).slice(0, 30) : "visitante",
+    category,
+    pageContext: incoming.pageContext ? String(incoming.pageContext).slice(0, 120) : undefined,
+    description,
+    createdAt: incoming.createdAt || new Date().toISOString(),
+    status: "novo",
+  };
+
+  db.appProblemReports.unshift(report);
+  writeDb(db);
+  return res.json({ success: true });
+});
+
+app.get("/api/problem-reports", async (req, res) => {
+  const db = readDb();
+  const isAdmin = await isRequestFromAdmin(req, db);
+  if (!isAdmin) {
+    return res.status(403).json({ error: "Acesso restrito ao administrador." });
+  }
+  return res.json(db.appProblemReports || []);
+});
+
+app.patch("/api/problem-reports/:id", async (req, res) => {
+  const db = readDb();
+  const isAdmin = await isRequestFromAdmin(req, db);
+  if (!isAdmin) {
+    return res.status(403).json({ error: "Acesso restrito ao administrador." });
+  }
+  const allowedStatuses = new Set(["novo", "em_analise", "resolvido"]);
+  const nextStatus = String(req.body?.status || "");
+  if (!allowedStatuses.has(nextStatus)) {
+    return res.status(400).json({ error: "Status inválido." });
+  }
+
+  db.appProblemReports = db.appProblemReports || [];
+  const item = db.appProblemReports.find((r: any) => r.id === req.params.id);
+  if (item) {
+    item.status = nextStatus;
+    writeDb(db);
+  }
+  return res.json({ success: true });
 });
 
 // Lazy init Gemini AI

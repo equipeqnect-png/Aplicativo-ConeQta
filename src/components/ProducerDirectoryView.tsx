@@ -12,6 +12,7 @@ import {
   Flag
 } from 'lucide-react';
 import { Producer, Product } from '../types';
+import { formatWhatsappWith55 } from '../utils/phone';
 
 interface ProducerDirectoryViewProps {
   producers: Producer[];
@@ -170,7 +171,7 @@ export const ProducerDirectoryView: React.FC<ProducerDirectoryViewProps> = ({
                   {/* Actions */}
                   <div className="flex items-center justify-between gap-2">
                     <a
-                      href={`https://wa.me/${producer.whatsapp}?text=Olá%20${encodeURIComponent(producer.name)}!%20Encontrei%20sua%20propriedade%20no%20CampoConeQta.`}
+                      href={`https://wa.me/${formatWhatsappWith55(producer.whatsapp || producer.phone)}?text=Olá%20${encodeURIComponent(producer.name)}!%20Encontrei%20sua%20propriedade%20no%20CampoConeQta.`}
                       target="_blank"
                       rel="noreferrer"
                       className="flex-1 flex items-center justify-center gap-1.5 bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold py-2.5 rounded-xl border border-stone-200 transition-colors"

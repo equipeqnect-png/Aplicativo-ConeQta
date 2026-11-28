@@ -251,3 +251,16 @@ export interface AppFeedback {
   createdAt: string;
   status: 'novo' | 'lido' | 'analisado';
 }
+
+export interface AppProblemReport {
+  id: string;
+  reporterId?: string;
+  reporterName: string;
+  reporterEmail?: string;
+  reporterRole?: UserRole | 'visitante';
+  category: 'erro_tecnico' | 'cadastro_login' | 'catalogo_produtos' | 'perfil_fotos' | 'outro';
+  pageContext?: string;
+  description: string;
+  createdAt: string;
+  status: 'novo' | 'em_analise' | 'resolvido';
+}

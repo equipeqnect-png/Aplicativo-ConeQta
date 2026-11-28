@@ -7,7 +7,8 @@ import {
   Menu,
   ArrowRight,
   CheckCircle2,
-  Trophy
+  Trophy,
+  AlertTriangle
 } from 'lucide-react';
 import { AppUser } from '../types';
 import heroPhoneMarketImg from '../assets/images/hero_phone_market_1793736041014.jpg';
@@ -19,6 +20,7 @@ interface LandingPageProps {
   onNavigateLogin: () => void;
   onOpenAbout: () => void;
   onGetStarted: () => void;
+  onReportProblem?: () => void;
   currentUser?: AppUser | null;
   onNavigateApp?: () => void;
 }
@@ -30,6 +32,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onNavigateLogin,
   onOpenAbout,
   onGetStarted,
+  onReportProblem,
   currentUser,
   onNavigateApp,
 }) => {
@@ -257,7 +260,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span>Feira Local Ativa • Queimados, Rio de Janeiro</span>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] text-stone-400">
+          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-stone-400">
+            {onReportProblem && (
+              <button
+                type="button"
+                id="landing-btn-report-problem"
+                onClick={onReportProblem}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Relatar Problema</span>
+              </button>
+            )}
             <span>Desafio Liga Jovem • Equipe Q-NECT</span>
           </div>
         </footer>

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Product, Producer } from '../types';
 import { AvatarDisplay, CoverDisplay } from './ProfileMedia';
+import { AppFooter } from './AppFooter';
 
 interface SearchDirectoryViewProps {
   products: Product[];
@@ -34,6 +35,7 @@ interface SearchDirectoryViewProps {
   onNavigateRanking: () => void;
   onNavigateLogin: () => void;
   onOpenAbout: () => void;
+  onReportProblem?: () => void;
 }
 
 export const SearchDirectoryView: React.FC<SearchDirectoryViewProps> = ({
@@ -48,6 +50,7 @@ export const SearchDirectoryView: React.FC<SearchDirectoryViewProps> = ({
   onNavigateRanking,
   onNavigateLogin,
   onOpenAbout,
+  onReportProblem,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'all' | 'merchants' | 'products'>('all');
@@ -525,6 +528,7 @@ export const SearchDirectoryView: React.FC<SearchDirectoryViewProps> = ({
 
       </main>
 
+      <AppFooter onReportProblem={onReportProblem} />
     </div>
   );
 };

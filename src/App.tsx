@@ -11,9 +11,11 @@ import {
   CategoryDef,
   SellerReport,
   AppFeedback,
+  AppProblemReport,
 } from './types';
 import { StorageService, UserAddressConfig, reconcileProducersWithUsers, buildProducerFromUser } from './services/storage';
-import { authService, appFeedbacksService, producersService, productsService, usersService } from './services/supabaseClient';
+import { authService, appFeedbacksService, problemReportsService, producersService, productsService, usersService } from './services/supabaseClient';
+import { formatWhatsappWith55 } from './utils/phone';
 
 // Screens & Layout
 import { LandingPage } from './components/LandingPage';
@@ -33,6 +35,7 @@ import { AddressModal } from './components/AddressModal';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { EntrepreneurProfileModal } from './components/EntrepreneurProfileModal';
 import { ReportSellerModal } from './components/ReportSellerModal';
+import { ReportProblemModal } from './components/ReportProblemModal';
 import { SupabaseDiagnosticModal } from './components/SupabaseDiagnosticModal';
 
 const getRoleOptionForUser = (user: AppUser | null): ActiveRoleOption => {
@@ -57,6 +60,7 @@ export default function App() {
   const [reviews, setReviews] = useState<ReviewItem[]>(() => StorageService.getReviews());
   const [reports, setReports] = useState<SellerReport[]>(() => StorageService.getSellerReports());
   const [appFeedbacks, setAppFeedbacks] = useState<AppFeedback[]>(() => StorageService.getAppFeedbacks());
+  const [problemReports, setProblemReports] = useState<AppProblemReport[]>([]);
   const [seals] = useState<SealItem[]>(() => StorageService.getSeals());
   const [categories] = useState<CategoryDef[]>(() => StorageService.getCategories());
   const [users, setUsers] = useState<AppUser[]>(() => StorageService.getUsers());
@@ -68,6 +72,7 @@ export default function App() {
 
   // Modal States
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
+  const [isReportProblemOpen, setIsReportProblemOpen] = useState(false);
   const [selectedProductDetail, setSelectedProductDetail] = useState<Product | null>(null);
   const [selectedProfileProducer, setSelectedProfileProducer] = useState<Producer | null>(null);
   const [reportingProducer, setReportingProducer] = useState<Producer | null>(null);
@@ -160,7 +165,7 @@ export default function App() {
     }
   }, []);
 
-  // Load app feedbacks and latest users list from backend/Supabase when signed in as admin
+  // Load app feedbacks, problem reports, and latest users list from backend/Supabase ONLY when signed in as admin
   useEffect(() => {
     if (currentUser?.role === 'admin') {
       appFeedbacksService
@@ -168,12 +173,31 @@ export default function App() {
         .then((list) => setAppFeedbacks(list))
         .catch(() => {});
 
+      problemReportsService
+        .getAllForAdmin(currentUser)
+        .then((list) => setProblemReports(list))
+        .catch(() => {});
+
       usersService
         .getAll()
         .then((syncedUsers) => setUsers(syncedUsers))
         .catch(() => {});
+
+      const handleProblemReportsUpdate = () => {
+        problemReportsService
+          .getAllForAdmin(currentUser)
+          .then((list) => setProblemReports(list))
+          .catch(() => {});
+      };
+
+      window.addEventListener('coneqta_problem_reports_updated', handleProblemReportsUpdate);
+      return () => {
+        window.removeEventListener('coneqta_problem_reports_updated', handleProblemReportsUpdate);
+      };
     }
-  }, [currentUser?.role]);
+
+    setProblemReports([]);
+  }, [currentUser]);
 
   // Login handler
   const handleLogin = (param1: ActiveRoleOption | AppUser, param2?: AppUser | ActiveRoleOption, notice?: string) => {
@@ -206,6 +230,7 @@ export default function App() {
   // Logout handler (returns to landing page)
   const handleLogout = () => {
     setCurrentUser(null);
+    setProblemReports([]);
     StorageService.logout();
     authService.signOut().catch(() => {});
     setActiveScreen('landing');
@@ -214,6 +239,7 @@ export default function App() {
   // Logout & go directly to login screen to sign in as another user
   const handleSwitchAccount = () => {
     setCurrentUser(null);
+    setProblemReports([]);
     StorageService.logout();
     authService.signOut().catch(() => {});
     setActiveScreen('login');
@@ -338,6 +364,37 @@ export default function App() {
     setAppFeedbacks(StorageService.getAppFeedbacks());
   };
 
+  // App problem report status update (Admin)
+  const handleUpdateProblemReportStatus = async (
+    reportId: string,
+    status: AppProblemReport['status']
+  ) => {
+    if (currentUser?.role !== 'admin') return;
+    await problemReportsService.updateStatus(reportId, status, currentUser);
+    const updated = await problemReportsService.getAllForAdmin(currentUser);
+    setProblemReports(updated);
+  };
+
+  const pageContextLabel =
+    activeScreen === 'landing'
+      ? 'Tela Inicial'
+      : activeScreen === 'login'
+      ? 'Login / Cadastro'
+      : activeScreen === 'search'
+      ? 'Catálogo Público'
+      : activeScreen === 'ranking'
+      ? 'Ranking'
+      : `Painel (${currentRoleOption})`;
+
+  const renderReportProblemModal = () => (
+    <ReportProblemModal
+      isOpen={isReportProblemOpen}
+      onClose={() => setIsReportProblemOpen(false)}
+      currentUser={currentUser}
+      pageContext={pageContextLabel}
+    />
+  );
+
   // Shared modals for public screens (Search & Ranking)
   const renderSharedCatalogModals = () => (
     <>
@@ -376,6 +433,8 @@ export default function App() {
           setActiveScreen('search');
         }}
       />
+
+      {renderReportProblemModal()}
     </>
   );
 
@@ -390,6 +449,7 @@ export default function App() {
           onNavigateLogin={() => setActiveScreen('login')}
           onOpenAbout={() => setIsAboutModalOpen(true)}
           onGetStarted={() => setActiveScreen('search')}
+          onReportProblem={() => setIsReportProblemOpen(true)}
           currentUser={currentUser}
           onNavigateApp={() => setActiveScreen('dashboard')}
         />
@@ -402,6 +462,7 @@ export default function App() {
             setActiveScreen('search');
           }}
         />
+        {renderReportProblemModal()}
       </>
     );
   }
@@ -414,6 +475,7 @@ export default function App() {
           onLogin={handleLogin}
           users={users}
           onBackToLanding={() => setActiveScreen('landing')}
+          onReportProblem={() => setIsReportProblemOpen(true)}
         />
         <AboutModal
           isOpen={isAboutModalOpen}
@@ -423,6 +485,7 @@ export default function App() {
             setActiveScreen('search');
           }}
         />
+        {renderReportProblemModal()}
       </>
     );
   }
@@ -443,6 +506,7 @@ export default function App() {
           onNavigateRanking={() => setActiveScreen('ranking')}
           onNavigateLogin={() => setActiveScreen('login')}
           onOpenAbout={() => setIsAboutModalOpen(true)}
+          onReportProblem={() => setIsReportProblemOpen(true)}
         />
         {renderSharedCatalogModals()}
       </>
@@ -464,6 +528,7 @@ export default function App() {
           onNavigateHome={() => setActiveScreen('landing')}
           onNavigateCatalog={() => setActiveScreen('search')}
           onNavigateLogin={() => (currentUser ? setActiveScreen('dashboard') : setActiveScreen('login'))}
+          onReportProblem={() => setIsReportProblemOpen(true)}
         />
         {renderSharedCatalogModals()}
       </>
@@ -473,11 +538,15 @@ export default function App() {
   // 5. PAINEL / DASHBOARD (Exige login)
   if (!currentUser) {
     return (
-      <LoginScreen
-        onLogin={handleLogin}
-        users={users}
-        onBackToLanding={() => setActiveScreen('landing')}
-      />
+      <>
+        <LoginScreen
+          onLogin={handleLogin}
+          users={users}
+          onBackToLanding={() => setActiveScreen('landing')}
+          onReportProblem={() => setIsReportProblemOpen(true)}
+        />
+        {renderReportProblemModal()}
+      </>
     );
   }
 
@@ -511,7 +580,7 @@ export default function App() {
           reviewCount: 0,
           certifications: [],
           phone: currentUser.phone || '',
-          whatsapp: (currentUser.phone || '').replace(/\D/g, ''),
+          whatsapp: formatWhatsappWith55(currentUser.phone),
           establishedYear: new Date().getFullYear(),
           harvestDays: ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
           deliveryMethods: ['Retirada no Local'],
@@ -602,6 +671,7 @@ export default function App() {
             reviews={reviews}
             reports={reports}
             appFeedbacks={appFeedbacks}
+            problemReports={problemReports}
             categories={categories}
             onSaveUser={handleSaveUser}
             onDeleteUser={handleDeleteUser}
@@ -609,6 +679,7 @@ export default function App() {
             onDeleteProduct={handleDeleteProduct}
             onUpdateReportStatus={handleUpdateReportStatus}
             onUpdateAppFeedbackStatus={handleUpdateAppFeedbackStatus}
+            onUpdateProblemReportStatus={handleUpdateProblemReportStatus}
             onOpenDiagnostics={() => setIsDiagnosticModalOpen(true)}
             onUserUpdated={handleUpdateCurrentUser}
             onAccountDeleted={handleAccountDeleted}
@@ -622,6 +693,7 @@ export default function App() {
         onOpenDiagnostics={
           currentRoleOption === 'admin' ? () => setIsDiagnosticModalOpen(true) : undefined
         }
+        onReportProblem={() => setIsReportProblemOpen(true)}
       />
 
       {/* MODALS */}
@@ -666,6 +738,8 @@ export default function App() {
           onClose={() => setIsDiagnosticModalOpen(false)}
         />
       )}
+
+      {renderReportProblemModal()}
     </div>
   );
 }

@@ -34,6 +34,7 @@ import {
   CategoryDef,
   SellerReport,
   AppFeedback,
+  AppProblemReport,
 } from '../types';
 import { AccountSettingsTab } from './AccountSettingsTab';
 import { AvatarDisplay } from './ProfileMedia';
@@ -47,6 +48,7 @@ interface AdminViewProps {
   reviews: ReviewItem[];
   reports: SellerReport[];
   appFeedbacks?: AppFeedback[];
+  problemReports?: AppProblemReport[];
   categories: CategoryDef[];
   onSaveUser: (user: AppUser) => Promise<void> | void;
   onDeleteUser: (user: AppUser) => Promise<void> | void;
@@ -54,6 +56,7 @@ interface AdminViewProps {
   onDeleteProduct: (productId: string) => void;
   onUpdateReportStatus: (reportId: string, status: SellerReport['status']) => void;
   onUpdateAppFeedbackStatus?: (feedbackId: string, status: AppFeedback['status']) => void;
+  onUpdateProblemReportStatus?: (reportId: string, status: AppProblemReport['status']) => void;
   onOpenDiagnostics?: () => void;
   onUserUpdated?: (user: AppUser) => void;
   onAccountDeleted?: () => void;
@@ -67,6 +70,14 @@ const REASON_LABELS: Record<SellerReport['reason'], string> = {
   outro: 'Outro Motivo',
 };
 
+const PROBLEM_CATEGORY_LABELS: Record<AppProblemReport['category'], string> = {
+  erro_tecnico: 'Erro técnico ou travamento',
+  cadastro_login: 'Cadastro ou acesso (Login)',
+  catalogo_produtos: 'Catálogo, produtos ou serviços',
+  perfil_fotos: 'Perfil ou envio de fotos',
+  outro: 'Outro problema',
+};
+
 export const AdminView: React.FC<AdminViewProps> = ({
   currentUser,
   users,
@@ -76,6 +87,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   reviews,
   reports,
   appFeedbacks = [],
+  problemReports = [],
   categories,
   onSaveUser,
   onDeleteUser,
@@ -83,12 +95,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDeleteProduct,
   onUpdateReportStatus,
   onUpdateAppFeedbackStatus,
+  onUpdateProblemReportStatus,
   onOpenDiagnostics,
   onUserUpdated,
   onAccountDeleted,
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'relatorios' | 'app_feedbacks' | 'denuncias' | 'usuarios' | 'vendedores' | 'produtos' | 'categorias' | 'selos' | 'avaliacoes' | 'mapa' | 'conta'
+    'relatorios' | 'app_feedbacks' | 'problemas_app' | 'denuncias' | 'usuarios' | 'vendedores' | 'produtos' | 'categorias' | 'selos' | 'avaliacoes' | 'mapa' | 'conta'
   >('relatorios');
 
   const [userSearch, setUserSearch] = useState('');
@@ -98,12 +111,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [isDeletingUser, setIsDeletingUser] = useState(false);
   const [userActionNotice, setUserActionNotice] = useState('');
   const [feedbackFilter, setFeedbackFilter] = useState<'todos' | 'novo' | 'lido' | 'analisado'>('todos');
+  const [problemFilter, setProblemFilter] = useState<'todos' | 'novo' | 'em_analise' | 'resolvido'>('todos');
 
   const totalUsersCount = users.length;
   const totalSellersCount = producers.length;
   const totalCatalogCount = products.length;
   const pendingReportsCount = reports.filter((r) => r.status === 'pendente').length;
   const newAppFeedbacksCount = appFeedbacks.filter((f) => f.status === 'novo').length;
+  const newProblemReportsCount = problemReports.filter((p) => p.status === 'novo').length;
   const averageAppRating =
     appFeedbacks.length > 0
       ? (appFeedbacks.reduce((sum, f) => sum + f.rating, 0) / appFeedbacks.length).toFixed(1)
@@ -112,6 +127,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     feedbackFilter === 'todos'
       ? appFeedbacks
       : appFeedbacks.filter((f) => f.status === feedbackFilter);
+  const filteredProblemReports =
+    problemFilter === 'todos'
+      ? problemReports
+      : problemReports.filter((p) => p.status === problemFilter);
 
   const filteredUsers = users.filter((u) => {
     if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
@@ -316,6 +335,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
             {newAppFeedbacksCount > 0 && (
               <span className="px-1.5 py-0.5 bg-emerald-700 text-white text-[10px] font-extrabold rounded-full">
                 {newAppFeedbacksCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            id="admin-tab-problem-reports"
+            onClick={() => setActiveTab('problemas_app')}
+            className={`flex items-center gap-2 px-4 py-3.5 text-xs font-bold transition-all border-b-2 cursor-pointer ${
+              activeTab === 'problemas_app'
+                ? 'border-amber-700 text-amber-900 bg-amber-50/50'
+                : 'border-transparent text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            <span>Problemas Relatados ({problemReports.length})</span>
+            {newProblemReportsCount > 0 && (
+              <span className="px-1.5 py-0.5 bg-amber-600 text-white text-[10px] font-extrabold rounded-full">
+                {newProblemReportsCount}
               </span>
             )}
           </button>
@@ -1148,6 +1185,154 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
                         >
                           Marcar como Analisado
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: PROBLEMAS RELATADOS DO APLICATIVO (EXCLUSIVO DO ADMIN) */}
+      {activeTab === 'problemas_app' && (
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200 shadow-2xs space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-100">
+            <div>
+              <h3 className="font-bold text-stone-900 text-base font-serif flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                <span>Problemas Relatados no Aplicativo</span>
+              </h3>
+              <p className="text-xs text-stone-500 mt-1 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-stone-400" />
+                <span>Mensagens enviadas pelo botão "Relatar Problema". Visíveis exclusivamente no painel do administrador.</span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(['todos', 'novo', 'em_analise', 'resolvido'] as const).map((statusKey) => (
+                <button
+                  key={statusKey}
+                  type="button"
+                  onClick={() => setProblemFilter(statusKey)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                    problemFilter === statusKey
+                      ? 'bg-[#1B2820] text-white'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                  }`}
+                >
+                  {statusKey === 'todos'
+                    ? `Todos (${problemReports.length})`
+                    : statusKey === 'novo'
+                    ? 'Novos'
+                    : statusKey === 'em_analise'
+                    ? 'Em Análise'
+                    : 'Resolvidos'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredProblemReports.length === 0 ? (
+            <div className="text-center py-12 space-y-2">
+              <AlertTriangle className="w-10 h-10 text-stone-300 mx-auto" />
+              <p className="text-sm font-bold text-stone-700">
+                Nenhum relato de problema encontrado
+              </p>
+              <p className="text-xs text-stone-500">
+                Quando os usuários clicarem em "Relatar Problema" no rodapé do aplicativo, as mensagens aparecerão aqui.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredProblemReports.map((pr) => (
+                <div
+                  key={pr.id}
+                  className="p-5 rounded-2xl border border-stone-200 bg-stone-50/70 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-stone-200/70">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <strong className="text-stone-900 text-sm">{pr.reporterName}</strong>
+                        {pr.reporterEmail && (
+                          <>
+                            <span className="text-stone-400">·</span>
+                            <span className="text-stone-600">{pr.reporterEmail}</span>
+                          </>
+                        )}
+                        <span className="text-stone-400">·</span>
+                        <span className="font-semibold text-stone-700">
+                          {pr.reporterRole === 'producer'
+                            ? 'Vendedor'
+                            : pr.reporterRole === 'consumer'
+                            ? 'Consumidor'
+                            : pr.reporterRole === 'admin'
+                            ? 'Administrador'
+                            : 'Visitante'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-stone-500 mt-1 flex flex-wrap items-center gap-2">
+                        <span>Enviado em {new Date(pr.createdAt).toLocaleString('pt-BR')}</span>
+                        {pr.pageContext && (
+                          <>
+                            <span>·</span>
+                            <span>Tela: <strong className="text-stone-700">{pr.pageContext}</strong></span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                      <span className="px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-lg text-[10px] font-bold">
+                        {PROBLEM_CATEGORY_LABELS[pr.category] || 'Outro problema'}
+                      </span>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
+                          pr.status === 'novo'
+                            ? 'bg-red-100 text-red-800'
+                            : pr.status === 'em_analise'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {pr.status === 'novo'
+                          ? 'Novo'
+                          : pr.status === 'em_analise'
+                          ? 'Em Análise'
+                          : 'Resolvido'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
+                      Descrição do Problema
+                    </div>
+                    <p className="text-xs sm:text-sm text-stone-800 bg-white p-3.5 rounded-xl border border-stone-200 leading-relaxed whitespace-pre-line">
+                      {pr.description}
+                    </p>
+                  </div>
+
+                  {onUpdateProblemReportStatus && (
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-200/80">
+                      {pr.status !== 'em_analise' && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateProblemReportStatus(pr.id, 'em_analise')}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          Marcar Em Análise
+                        </button>
+                      )}
+                      {pr.status !== 'resolvido' && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateProblemReportStatus(pr.id, 'resolvido')}
+                          className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          Marcar como Resolvido
                         </button>
                       )}
                     </div>

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Producer, Product, ReviewItem, Order } from '../types';
 import { AvatarDisplay } from './ProfileMedia';
+import { AppFooter } from './AppFooter';
 
 export type RankingPeriod = 'diario' | 'semanal' | 'mensal';
 
@@ -31,6 +32,7 @@ interface RankingViewProps {
   onNavigateHome: () => void;
   onNavigateCatalog: () => void;
   onNavigateLogin?: () => void;
+  onReportProblem?: () => void;
   isEmbedded?: boolean;
 }
 
@@ -76,6 +78,7 @@ export const RankingView: React.FC<RankingViewProps> = ({
   onNavigateHome,
   onNavigateCatalog,
   onNavigateLogin,
+  onReportProblem,
   isEmbedded = false,
 }) => {
   const [filterTab, setFilterTab] = useState<'todos' | 'lojas' | 'produtos'>('todos');
@@ -615,6 +618,8 @@ export const RankingView: React.FC<RankingViewProps> = ({
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {content}
       </main>
+
+      <AppFooter onReportProblem={onReportProblem} />
     </div>
   );
 };

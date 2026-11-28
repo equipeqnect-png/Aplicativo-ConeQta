@@ -1,13 +1,18 @@
 import React from 'react';
-import { Database, ShieldCheck } from 'lucide-react';
+import { Database, AlertTriangle } from 'lucide-react';
 import { isSupabaseConfigured } from '../services/supabaseClient';
 
 interface AppFooterProps {
   isAdmin?: boolean;
   onOpenDiagnostics?: () => void;
+  onReportProblem?: () => void;
 }
 
-export const AppFooter: React.FC<AppFooterProps> = ({ isAdmin = false, onOpenDiagnostics }) => {
+export const AppFooter: React.FC<AppFooterProps> = ({
+  isAdmin = false,
+  onOpenDiagnostics,
+  onReportProblem,
+}) => {
   const isConfigured = isSupabaseConfigured();
 
   return (
@@ -26,8 +31,20 @@ export const AppFooter: React.FC<AppFooterProps> = ({ isAdmin = false, onOpenDia
           </p>
         </div>
 
-        {/* Center / Right: Supabase Connection Badge (Admin Only) & Location */}
+        {/* Center / Right: Relatar Problema, Supabase Badge (Admin Only) & Location */}
         <div className="flex flex-wrap items-center justify-center gap-3">
+          {onReportProblem && (
+            <button
+              type="button"
+              id="footer-btn-report-problem"
+              onClick={onReportProblem}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 transition-all cursor-pointer"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Relatar Problema</span>
+            </button>
+          )}
+
           {isAdmin && onOpenDiagnostics && (
             <button
               onClick={onOpenDiagnostics}

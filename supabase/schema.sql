@@ -265,6 +265,20 @@ CREATE TABLE IF NOT EXISTS public.app_feedbacks (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 3.12. RELATOS DE PROBLEMAS DO APLICATIVO (VISÍVEIS APENAS AO ADMINISTRADOR)
+CREATE TABLE IF NOT EXISTS public.app_problem_reports (
+    id TEXT PRIMARY KEY DEFAULT ('prob_' || substr(md5(random()::text), 1, 10)),
+    reporter_id TEXT,
+    reporter_name TEXT NOT NULL,
+    reporter_email TEXT,
+    reporter_role TEXT DEFAULT 'visitante',
+    category TEXT NOT NULL DEFAULT 'outro',
+    page_context TEXT,
+    description TEXT NOT NULL,
+    status TEXT DEFAULT 'novo',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- ==============================================================================
 -- 4. ÍNDICES DE PERFORMANCE
 -- ==============================================================================
@@ -408,6 +422,7 @@ ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.seals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_feedbacks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_problem_reports ENABLE ROW LEVEL SECURITY;
 
 -- Helper para evitar recursão de RLS ao verificar papel de administrador
 CREATE OR REPLACE FUNCTION public.is_admin()
@@ -581,6 +596,23 @@ CREATE POLICY "Apenas administrador visualiza avaliações do app"
 DROP POLICY IF EXISTS "Apenas administrador atualiza status de avaliações do app" ON public.app_feedbacks;
 CREATE POLICY "Apenas administrador atualiza status de avaliações do app"
     ON public.app_feedbacks FOR UPDATE USING (
+        public.is_admin()
+    );
+
+-- 6.10. RELATOS DE PROBLEMAS DO APLICATIVO (SOMENTE ADMIN PODE LER)
+DROP POLICY IF EXISTS "Qualquer usuário pode relatar problema do app" ON public.app_problem_reports;
+CREATE POLICY "Qualquer usuário pode relatar problema do app"
+    ON public.app_problem_reports FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Apenas administrador visualiza relatos de problemas" ON public.app_problem_reports;
+CREATE POLICY "Apenas administrador visualiza relatos de problemas"
+    ON public.app_problem_reports FOR SELECT USING (
+        public.is_admin()
+    );
+
+DROP POLICY IF EXISTS "Apenas administrador atualiza status de relatos de problemas" ON public.app_problem_reports;
+CREATE POLICY "Apenas administrador atualiza status de relatos de problemas"
+    ON public.app_problem_reports FOR UPDATE USING (
         public.is_admin()
     );
 

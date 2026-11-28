@@ -1,4 +1,5 @@
-import { Producer, Product, Order, CartItem, AppUser, ChatMessage, SealItem, ReviewItem, CategoryDef, ProducerStory, StoryComment, SellerReport, AppFeedback } from '../types';
+import { Producer, Product, Order, CartItem, AppUser, ChatMessage, SealItem, ReviewItem, CategoryDef, ProducerStory, StoryComment, SellerReport, AppFeedback, AppProblemReport } from '../types';
+import { formatWhatsappWith55 } from '../utils/phone';
 import { 
   INITIAL_PRODUCERS, 
   INITIAL_PRODUCTS, 
@@ -21,6 +22,7 @@ const CATEGORIES_KEY = 'coneqta_categories_v3';
 const REVIEWS_KEY = 'coneqta_reviews_v3';
 const REPORTS_KEY = 'coneqta_reports_v3';
 const APP_FEEDBACKS_KEY = 'coneqta_app_feedbacks_v1';
+const APP_PROBLEM_REPORTS_KEY = 'coneqta_app_problem_reports_v1';
 const STORIES_KEY = 'coneqta_stories_v3';
 const CHATS_KEY = 'coneqta_chats_v3';
 const FAVORITES_KEY = 'coneqta_favorites_v3';
@@ -86,11 +88,7 @@ export function buildProducerFromUser(user: AppUser): Producer {
     reviewCount: 0,
     certifications: [],
     phone: cleanPhone,
-    whatsapp: numericPhone
-      ? numericPhone.startsWith('55')
-        ? numericPhone
-        : `55${numericPhone}`
-      : '',
+    whatsapp: formatWhatsappWith55(cleanPhone),
     establishedYear: new Date().getFullYear(),
     harvestDays: ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
     deliveryMethods: ['Retirada no Local'],
@@ -721,6 +719,35 @@ export class StorageService {
       localStorage.setItem(APP_FEEDBACKS_KEY, JSON.stringify(feedbacks));
       window.dispatchEvent(new Event('coneqta_storage_updated'));
       window.dispatchEvent(new Event('coneqta_app_feedbacks_updated'));
+    }
+  }
+
+  // App Problem Reports (Visible strictly to Administrator)
+  static getAppProblemReports(): AppProblemReport[] {
+    try {
+      const data = localStorage.getItem(APP_PROBLEM_REPORTS_KEY);
+      return data ? JSON.parse(data) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  static addAppProblemReport(report: AppProblemReport): void {
+    const list = this.getAppProblemReports();
+    list.unshift(report);
+    localStorage.setItem(APP_PROBLEM_REPORTS_KEY, JSON.stringify(list));
+    window.dispatchEvent(new Event('coneqta_storage_updated'));
+    window.dispatchEvent(new Event('coneqta_problem_reports_updated'));
+  }
+
+  static updateAppProblemReportStatus(reportId: string, status: AppProblemReport['status']): void {
+    const list = this.getAppProblemReports();
+    const item = list.find(r => r.id === reportId);
+    if (item) {
+      item.status = status;
+      localStorage.setItem(APP_PROBLEM_REPORTS_KEY, JSON.stringify(list));
+      window.dispatchEvent(new Event('coneqta_storage_updated'));
+      window.dispatchEvent(new Event('coneqta_problem_reports_updated'));
     }
   }
 

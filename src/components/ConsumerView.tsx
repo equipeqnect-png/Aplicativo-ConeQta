@@ -22,6 +22,7 @@ import {
 import { Product, Producer, AppUser, ProducerStory, ReviewItem, Order } from '../types';
 import { UserAddressConfig, StorageService } from '../services/storage';
 import { authService } from '../services/supabaseClient';
+import { formatWhatsappWith55 } from '../utils/phone';
 import { StoriesBar } from './StoriesBar';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
@@ -611,9 +612,9 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
                   </div>
 
                   <div className="p-4 pt-0 flex items-center gap-2">
-                    {producer.whatsapp && (
+                    {(producer.whatsapp || producer.phone) && (
                       <a
-                        href={`https://wa.me/${producer.whatsapp.replace(/\D/g, '')}`}
+                        href={`https://wa.me/${formatWhatsappWith55(producer.whatsapp || producer.phone)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"

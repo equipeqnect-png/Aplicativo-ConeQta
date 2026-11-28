@@ -41,6 +41,7 @@ import { Producer, Product, Order, ChatMessage, AppUser, ProducerStory, Category
 import { ProductFormModal } from './ProductFormModal';
 import { StorageService } from '../services/storage';
 import { authService, productsService } from '../services/supabaseClient';
+import { formatWhatsappWith55 } from '../utils/phone';
 import { StoryPostModal } from './StoryPostModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { EntrepreneurProfileModal } from './EntrepreneurProfileModal';
@@ -104,7 +105,9 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   const [specialty, setSpecialty] = useState(currentProducer.specialty || '');
   const [category, setCategory] = useState<Category>(currentProducer.category || 'produtos_agricolas');
   const [phone, setPhone] = useState(currentProducer.phone || '');
-  const [whatsapp, setWhatsapp] = useState(currentProducer.whatsapp || '');
+  const [whatsapp, setWhatsapp] = useState(
+    formatWhatsappWith55(currentProducer.whatsapp || currentProducer.phone || '')
+  );
   const [address, setAddress] = useState(currentProducer.location.address || '');
   const [neighborhood, setNeighborhood] = useState(currentProducer.location.neighborhood || 'Zona Rural');
   const [city, setCity] = useState(currentProducer.location.city || 'Queimados');
@@ -147,7 +150,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
     setSpecialty(currentProducer.specialty || '');
     setCategory(currentProducer.category || 'produtos_agricolas');
     setPhone(currentProducer.phone || '');
-    setWhatsapp(currentProducer.whatsapp || '');
+    setWhatsapp(formatWhatsappWith55(currentProducer.whatsapp || currentProducer.phone || ''));
     setAddress(currentProducer.location.address || '');
     setNeighborhood(currentProducer.location.neighborhood || 'Zona Rural');
     setCity(currentProducer.location.city || 'Queimados');
@@ -219,7 +222,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       specialty: specialty.trim(),
       category,
       phone: phone.trim(),
-      whatsapp: whatsapp.trim() || phone.trim(),
+      whatsapp: formatWhatsappWith55(whatsapp.trim() || phone.trim()),
       avatar: avatar.trim(),
       avatarBgColor,
       coverImage: coverImage.trim(),
@@ -1157,11 +1160,18 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
                     required
                     value={whatsapp}
                     onChange={(e) => setWhatsapp(e.target.value)}
-                    placeholder="(21) 98765-4321"
+                    onBlur={() => {
+                      const formatted = formatWhatsappWith55(whatsapp || phone);
+                      if (formatted) setWhatsapp(formatted);
+                    }}
+                    placeholder="5521987654321"
                     className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#D35400] focus:ring-1 focus:ring-[#D35400] pr-10"
                   />
                   <span className="absolute right-3 top-2.5 text-xs text-emerald-600 font-bold">WA</span>
                 </div>
+                <p className="text-[10px] text-stone-500 mt-1">
+                  O código <strong>55</strong> é adicionado automaticamente no início do número para direcionar corretamente ao WhatsApp.
+                </p>
               </div>
             </div>
           </div>

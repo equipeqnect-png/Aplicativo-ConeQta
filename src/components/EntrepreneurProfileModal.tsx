@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { Producer, Product, AppUser, ReviewItem, ProducerStory } from '../types';
 import { StorageService } from '../services/storage';
+import { formatWhatsappWith55 } from '../utils/phone';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
 import { AvatarDisplay, CoverDisplay, ColorPalettePicker } from './ProfileMedia';
@@ -61,27 +62,25 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
   onOpenProductDetail,
   onReportProducer
 }) => {
-  if (!isOpen || !producer) return null;
-
   const [activeTab, setActiveTab] = useState<'descricao' | 'fotos' | 'catalogo' | 'avaliacoes' | 'stories'>('descricao');
   const [isEditing, setIsEditing] = useState(false);
 
   // Form State for editing
-  const [farmName, setFarmName] = useState(producer.farmName);
-  const [name, setName] = useState(producer.name);
-  const [tagline, setTagline] = useState(producer.tagline);
-  const [bio, setBio] = useState(producer.bio);
-  const [story, setStory] = useState(producer.story);
-  const [specialty, setSpecialty] = useState(producer.specialty);
-  const [phone, setPhone] = useState(producer.phone);
-  const [whatsapp, setWhatsapp] = useState(producer.whatsapp);
-  const [neighborhood, setNeighborhood] = useState(producer.location.neighborhood || '');
-  const [address, setAddress] = useState(producer.location.address || '');
-  const [coverImage, setCoverImage] = useState(producer.coverImage || '');
-  const [coverBgColor, setCoverBgColor] = useState(producer.coverBgColor || '#1F6B38');
-  const [avatar, setAvatar] = useState(producer.avatar || '');
-  const [avatarBgColor, setAvatarBgColor] = useState(producer.avatarBgColor || '#4E553D');
-  const [photosList, setPhotosList] = useState<string[]>((producer.galleryImages || []).filter(Boolean));
+  const [farmName, setFarmName] = useState(producer?.farmName || '');
+  const [name, setName] = useState(producer?.name || '');
+  const [tagline, setTagline] = useState(producer?.tagline || '');
+  const [bio, setBio] = useState(producer?.bio || '');
+  const [story, setStory] = useState(producer?.story || '');
+  const [specialty, setSpecialty] = useState(producer?.specialty || '');
+  const [phone, setPhone] = useState(producer?.phone || '');
+  const [whatsapp, setWhatsapp] = useState(formatWhatsappWith55(producer?.whatsapp || producer?.phone || ''));
+  const [neighborhood, setNeighborhood] = useState(producer?.location.neighborhood || '');
+  const [address, setAddress] = useState(producer?.location.address || '');
+  const [coverImage, setCoverImage] = useState(producer?.coverImage || '');
+  const [coverBgColor, setCoverBgColor] = useState(producer?.coverBgColor || '#1F6B38');
+  const [avatar, setAvatar] = useState(producer?.avatar || '');
+  const [avatarBgColor, setAvatarBgColor] = useState(producer?.avatarBgColor || '#4E553D');
+  const [photosList, setPhotosList] = useState<string[]>((producer?.galleryImages || []).filter(Boolean));
   const galleryUploadInputRef = React.useRef<HTMLInputElement>(null);
   const modalAvatarInputRef = React.useRef<HTMLInputElement>(null);
   const modalCoverInputRef = React.useRef<HTMLInputElement>(null);
@@ -102,20 +101,40 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
   const [isPostStoryModalOpen, setIsPostStoryModalOpen] = useState(false);
 
-  // Check if current user is the owner
-  const isOwner = !!currentUser && (currentUser.producerId === producer.id || currentUser.farmId === producer.id || currentUser.id === producer.id || currentUser.role === 'admin');
-
-  const producerProducts = products.filter(p => p.producerId === producer.id);
+  // Sync form state when producer changes or modal opens
+  useEffect(() => {
+    if (!isOpen || !producer) return;
+    setIsEditing(false);
+    setActiveTab('descricao');
+    setFarmName(producer.farmName || '');
+    setName(producer.name || '');
+    setTagline(producer.tagline || '');
+    setBio(producer.bio || '');
+    setStory(producer.story || '');
+    setSpecialty(producer.specialty || '');
+    setPhone(producer.phone || '');
+    setWhatsapp(formatWhatsappWith55(producer.whatsapp || producer.phone || ''));
+    setNeighborhood(producer.location.neighborhood || '');
+    setAddress(producer.location.address || '');
+    setCoverImage(producer.coverImage || '');
+    setCoverBgColor(producer.coverBgColor || '#1F6B38');
+    setAvatar(producer.avatar || '');
+    setAvatarBgColor(producer.avatarBgColor || '#4E553D');
+    setPhotosList((producer.galleryImages || []).filter(Boolean));
+    setReviewerName(currentUser?.name || '');
+  }, [isOpen, producer, currentUser?.name]);
 
   // Load reviews and stories
-  const loadData = () => {
-    const pReviews = StorageService.getReviewsForProducer(producer.id);
-    setReviews(pReviews);
-    const pStories = StorageService.getStoriesForProducer(producer.id);
-    setStories(pStories);
-  };
-
   useEffect(() => {
+    if (!producer?.id) return;
+    const producerId = producer.id;
+    const loadData = () => {
+      const pReviews = StorageService.getReviewsForProducer(producerId);
+      setReviews(pReviews);
+      const pStories = StorageService.getStoriesForProducer(producerId);
+      setStories(pStories);
+    };
+
     loadData();
     const handleStorageUpdate = () => loadData();
     window.addEventListener('coneqta_storage_updated', handleStorageUpdate);
@@ -126,7 +145,21 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
       window.removeEventListener('coneqta_reviews_updated', handleStorageUpdate);
       window.removeEventListener('coneqta_stories_updated', handleStorageUpdate);
     };
-  }, [producer.id]);
+  }, [producer?.id]);
+
+  if (!isOpen || !producer) return null;
+
+  // Check if current user is the owner
+  const isOwner = !!currentUser && (currentUser.producerId === producer.id || currentUser.farmId === producer.id || currentUser.id === producer.id || currentUser.role === 'admin');
+
+  const producerProducts = products.filter(p => p.producerId === producer.id);
+
+  const loadData = () => {
+    const pReviews = StorageService.getReviewsForProducer(producer.id);
+    setReviews(pReviews);
+    const pStories = StorageService.getStoriesForProducer(producer.id);
+    setStories(pStories);
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,7 +172,7 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
       story,
       specialty,
       phone,
-      whatsapp,
+      whatsapp: formatWhatsappWith55(whatsapp.trim() || phone.trim()),
       coverImage,
       coverBgColor,
       avatar,
@@ -514,11 +547,15 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">WhatsApp de Contato</label>
+                      <label className="block text-xs font-bold text-stone-700 mb-1">WhatsApp de Contato (com código 55)</label>
                       <input
                         type="text"
                         value={whatsapp}
                         onChange={(e) => setWhatsapp(e.target.value)}
+                        onBlur={() => {
+                          const formatted = formatWhatsappWith55(whatsapp || phone);
+                          if (formatted) setWhatsapp(formatted);
+                        }}
                         className="w-full p-2.5 border border-stone-300 rounded-xl text-sm"
                       />
                     </div>
@@ -665,9 +702,9 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
 
                   {/* Contact & Safety Buttons */}
                   <div className="flex flex-wrap items-center gap-3 pt-2">
-                    {producer.whatsapp && (
+                    {(producer.whatsapp || producer.phone) && (
                       <a
-                        href={`https://wa.me/${producer.whatsapp.replace(/\D/g, '')}`}
+                        href={`https://wa.me/${formatWhatsappWith55(producer.whatsapp || producer.phone)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition-all"

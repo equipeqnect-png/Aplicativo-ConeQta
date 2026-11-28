@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Product, Producer, ReviewItem, AppUser } from '../types';
 import { StorageService } from '../services/storage';
+import { formatWhatsappWith55 } from '../utils/phone';
 import { AvatarDisplay } from './ProfileMedia';
 
 interface ProductDetailModalProps {
@@ -292,9 +293,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               {/* Direct Contact Actions */}
               <div className="pt-4 border-t border-stone-200 flex flex-col sm:flex-row gap-2.5">
-                {producer?.whatsapp && (
+                {(producer?.whatsapp || producer?.phone) && (
                   <a
-                    href={`https://wa.me/${producer.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                    href={`https://wa.me/${formatWhatsappWith55(producer.whatsapp || producer.phone)}?text=${encodeURIComponent(
                       `Olá ${producer.name}! Vi "${product.title}" no catálogo ConeQta Queimados.`
                     )}`}
                     target="_blank"

@@ -12,7 +12,8 @@ import {
   CheckCircle2, 
   AlertCircle,
   Building,
-  ShoppingBag
+  ShoppingBag,
+  AlertTriangle
 } from 'lucide-react';
 import { ActiveRoleOption, AppUser } from '../types';
 import { StorageService, buildProducerFromUser } from '../services/storage';
@@ -22,6 +23,7 @@ interface LoginScreenProps {
   onLogin: (roleOption: ActiveRoleOption, user: AppUser, welcomeNotice?: string) => void;
   users: AppUser[];
   onBackToLanding?: () => void;
+  onReportProblem?: () => void;
   initialTab?: 'login' | 'register';
 }
 
@@ -29,6 +31,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLogin, 
   users, 
   onBackToLanding,
+  onReportProblem,
   initialTab = 'login'
 }) => {
   const [activeTab, setActiveTab] = useState<'login' | 'register'>(initialTab);
@@ -800,6 +803,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
 
         </div>
+
+        {onReportProblem && (
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              id="login-btn-report-problem"
+              onClick={onReportProblem}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-amber-50 border border-stone-200 hover:border-amber-300 text-stone-700 hover:text-amber-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+              <span>Relatar Problema</span>
+            </button>
+          </div>
+        )}
 
       </div>
 

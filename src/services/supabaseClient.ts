@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Producer, Product, Order, ReviewItem, ProducerStory, StoryComment, ChatMessage, AppUser, SealItem, CategoryDef, AppFeedback } from '../types';
+import { Producer, Product, Order, ReviewItem, ProducerStory, StoryComment, ChatMessage, AppUser, SealItem, CategoryDef, AppFeedback, AppProblemReport } from '../types';
 import { StorageService, buildProducerFromUser, reconcileProducersWithUsers } from './storage';
+import { formatWhatsappWith55 } from '../utils/phone';
 
 // Obtém as variáveis de ambiente Vite ou a configuração pública injetada em runtime pelo servidor publicado
 const runtimePublicConfig =
@@ -510,12 +511,7 @@ export const authService = {
         (p) => p.id === targetProducerId || p.id === updatedUser.id
       );
       if (existingProducer) {
-        const numericPhone = nextPhone.replace(/\D/g, '');
-        const whatsapp = numericPhone
-          ? numericPhone.startsWith('55')
-            ? numericPhone
-            : `55${numericPhone}`
-          : '';
+        const whatsapp = formatWhatsappWith55(nextPhone);
         await producersService.update(existingProducer.id, {
           phone: nextPhone,
           whatsapp,
@@ -723,7 +719,7 @@ export const producersService = {
               reviewCount: Number(item.review_count || 0),
               certifications: item.certifications || [],
               phone: item.phone || '',
-              whatsapp: item.whatsapp || '',
+              whatsapp: formatWhatsappWith55(item.whatsapp || item.phone),
               establishedYear: item.established_year || new Date().getFullYear(),
               harvestDays: item.harvest_days || [],
               deliveryMethods: item.delivery_methods || [],
@@ -802,7 +798,7 @@ export const producersService = {
         review_count: producer.reviewCount ?? 0,
         certifications: producer.certifications || [],
         phone: producer.phone || '',
-        whatsapp: producer.whatsapp || '',
+        whatsapp: formatWhatsappWith55(producer.whatsapp || producer.phone),
         established_year: producer.establishedYear || new Date().getFullYear(),
         harvest_days: producer.harvestDays || [],
         delivery_methods: producer.deliveryMethods || [],
@@ -848,7 +844,7 @@ export const producersService = {
       if (updates.specialty !== undefined) updateData.specialty = updates.specialty;
       if (updates.category !== undefined) updateData.category = updates.category;
       if (updates.phone !== undefined) updateData.phone = updates.phone;
-      if (updates.whatsapp !== undefined) updateData.whatsapp = updates.whatsapp;
+      if (updates.whatsapp !== undefined) updateData.whatsapp = formatWhatsappWith55(updates.whatsapp);
       if (updates.avatar !== undefined) updateData.avatar = updates.avatar;
       if (updates.avatarBgColor !== undefined) updateData.avatar_bg_color = updates.avatarBgColor;
       if (updates.coverImage !== undefined) updateData.cover_image = updates.coverImage;
@@ -1562,6 +1558,175 @@ export const appFeedbacksService = {
       return true;
     }
   }
+};
+
+// ==============================================================================
+// 8B. RELATOS DE PROBLEMAS DO APLICATIVO (VISÍVEL SOMENTE PARA ADMINISTRADOR)
+// ==============================================================================
+export const problemReportsService = {
+  async add(report: AppProblemReport): Promise<boolean> {
+    StorageService.addAppProblemReport(report);
+
+    try {
+      await fetch('/api/problem-reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(report),
+      });
+    } catch {
+      // ignore if API unavailable
+    }
+
+    if (!supabase) {
+      return true;
+    }
+
+    try {
+      const { error } = await supabase.from('app_problem_reports').insert({
+        id: report.id,
+        reporter_id: report.reporterId || null,
+        reporter_name: report.reporterName,
+        reporter_email: report.reporterEmail || null,
+        reporter_role: report.reporterRole || 'visitante',
+        category: report.category,
+        page_context: report.pageContext || null,
+        description: report.description,
+        created_at: report.createdAt,
+        status: report.status,
+      });
+      return !error;
+    } catch {
+      return true;
+    }
+  },
+
+  async getAllForAdmin(adminUser?: AppUser | null): Promise<AppProblemReport[]> {
+    if (!adminUser || adminUser.role !== 'admin') {
+      return [];
+    }
+
+    const byId = new Map<string, AppProblemReport>();
+    for (const local of StorageService.getAppProblemReports()) {
+      if (local?.id) byId.set(local.id, local);
+    }
+
+    let accessToken = '';
+    if (supabase) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        accessToken = session?.access_token || '';
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'x-admin-user-id': adminUser.id,
+        'x-admin-email': adminUser.email || '',
+      };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+      const resp = await fetch('/api/problem-reports', { headers });
+      if (resp.ok) {
+        const apiRows = await resp.json();
+        if (Array.isArray(apiRows)) {
+          for (const item of apiRows) {
+            if (item?.id) byId.set(item.id, item);
+          }
+        }
+      }
+    } catch {
+      // ignore if backend unavailable
+    }
+
+    if (supabase) {
+      try {
+        const { data, error } = await supabase
+          .from('app_problem_reports')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            byId.set(row.id, {
+              id: row.id,
+              reporterId: row.reporter_id || undefined,
+              reporterName: row.reporter_name || 'Usuário ConeQta',
+              reporterEmail: row.reporter_email || undefined,
+              reporterRole: row.reporter_role || 'visitante',
+              category: row.category || 'outro',
+              pageContext: row.page_context || undefined,
+              description: row.description,
+              createdAt: row.created_at,
+              status: row.status || 'novo',
+            });
+          }
+        }
+      } catch {
+        // ignore if table not yet created in Supabase
+      }
+    }
+
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  },
+
+  async updateStatus(
+    reportId: string,
+    status: AppProblemReport['status'],
+    adminUser?: AppUser | null
+  ): Promise<boolean> {
+    if (!adminUser || adminUser.role !== 'admin') {
+      return false;
+    }
+
+    StorageService.updateAppProblemReportStatus(reportId, status);
+
+    let accessToken = '';
+    if (supabase) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        accessToken = session?.access_token || '';
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-admin-user-id': adminUser.id,
+        'x-admin-email': adminUser.email || '',
+      };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+      await fetch(`/api/problem-reports/${encodeURIComponent(reportId)}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status }),
+      });
+    } catch {
+      // ignore
+    }
+
+    if (!supabase) {
+      return true;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('app_problem_reports')
+        .update({ status })
+        .eq('id', reportId);
+      return !error;
+    } catch {
+      return true;
+    }
+  },
 };
 
 // ==============================================================================
