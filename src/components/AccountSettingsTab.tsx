@@ -52,9 +52,14 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
 
-  // Section 0: Profile Photo & Background Color state
+  // Section 0: Personal Info, Profile Photo & Background Color state
+  const [profileName, setProfileName] = useState(currentUser.name || '');
+  const [profileCpf, setProfileCpf] = useState(currentUser.cpf || '');
+  const [profileCity, setProfileCity] = useState(currentUser.city || 'Queimados');
+  const [profileNeighborhood, setProfileNeighborhood] = useState(currentUser.neighborhood || '');
   const [avatar, setAvatar] = useState(currentUser.avatar || '');
   const [avatarBgColor, setAvatarBgColor] = useState(currentUser.avatarBgColor || '#4E553D');
+  const [profileSaving, setProfileSaving] = useState(false);
   const [avatarSuccess, setAvatarSuccess] = useState('');
   const [avatarError, setAvatarError] = useState('');
   const avatarInputRef = React.useRef<HTMLInputElement>(null);
@@ -70,35 +75,85 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
   useEffect(() => {
     setEmail(currentUser.email || '');
     setPhone(currentUser.phone || '');
+    setProfileName(currentUser.name || '');
+    setProfileCpf(currentUser.cpf || '');
+    setProfileCity(currentUser.city || 'Queimados');
+    setProfileNeighborhood(currentUser.neighborhood || '');
     setAvatar(currentUser.avatar || '');
     setAvatarBgColor(currentUser.avatarBgColor || '#4E553D');
-  }, [currentUser.id, currentUser.email, currentUser.phone, currentUser.avatar, currentUser.avatarBgColor]);
+  }, [
+    currentUser.id,
+    currentUser.email,
+    currentUser.phone,
+    currentUser.name,
+    currentUser.cpf,
+    currentUser.city,
+    currentUser.neighborhood,
+    currentUser.avatar,
+    currentUser.avatarBgColor,
+  ]);
 
-  const persistProfileAppearance = (nextAvatar: string, nextBgColor: string, message: string) => {
-    const updatedUser: AppUser = {
-      ...currentUser,
-      avatar: nextAvatar,
-      avatarBgColor: nextBgColor,
-    };
-    authService.updateUserProfile(updatedUser).catch(() => {});
-    StorageService.setCurrentUser(updatedUser);
+  const hasUnsavedProfileChanges =
+    profileName.trim() !== (currentUser.name || '').trim() ||
+    profileCpf.trim() !== (currentUser.cpf || '').trim() ||
+    profileCity.trim() !== (currentUser.city || 'Queimados').trim() ||
+    profileNeighborhood.trim() !== (currentUser.neighborhood || '').trim() ||
+    avatar !== (currentUser.avatar || '') ||
+    avatarBgColor !== (currentUser.avatarBgColor || '#4E553D');
 
-    if (currentUser.role === 'producer') {
-      const targetProducerId = currentUser.producerId || currentUser.farmId || `prod_${currentUser.id}`;
-      const existingProducer = StorageService.getProducers().find(
-        (p) => p.id === targetProducerId || p.id === currentUser.id
-      );
-      if (existingProducer) {
-        producersService.update(existingProducer.id, {
-          avatar: nextAvatar,
-          avatarBgColor: nextBgColor,
-        }).catch(() => {});
-      }
+  const handleSaveProfileAppearance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAvatarError('');
+    setAvatarSuccess('');
+
+    const trimmedName = profileName.trim();
+    if (!trimmedName) {
+      setAvatarError('Informe seu nome completo antes de salvar.');
+      return;
     }
 
-    onUserUpdated(updatedUser);
-    setAvatarError('');
-    setAvatarSuccess(message);
+    setProfileSaving(true);
+    try {
+      const updatedUser: AppUser = {
+        ...currentUser,
+        name: trimmedName,
+        cpf: profileCpf.trim() || undefined,
+        city: profileCity.trim() || 'Queimados',
+        neighborhood: profileNeighborhood.trim() || 'Queimados',
+        avatar,
+        avatarBgColor,
+      };
+
+      await authService.updateUserProfile(updatedUser);
+      StorageService.setCurrentUser(updatedUser);
+
+      if (currentUser.role === 'producer') {
+        const targetProducerId = currentUser.producerId || currentUser.farmId || `prod_${currentUser.id}`;
+        const existingProducer = StorageService.getProducers().find(
+          (p) => p.id === targetProducerId || p.id === currentUser.id
+        );
+        if (existingProducer) {
+          await producersService.update(existingProducer.id, {
+            name: trimmedName,
+            avatar,
+            avatarBgColor,
+            location: {
+              ...existingProducer.location,
+              city: updatedUser.city || existingProducer.location.city,
+              neighborhood: updatedUser.neighborhood || existingProducer.location.neighborhood,
+            },
+          }).catch(() => {});
+        }
+      }
+
+      onUserUpdated(updatedUser);
+      setAvatarSuccess('Alterações do perfil salvas com sucesso!');
+      setTimeout(() => setAvatarSuccess(''), 4500);
+    } catch {
+      setAvatarError('Não foi possível salvar as alterações do perfil. Tente novamente.');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,9 +166,9 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
     const reader = new FileReader();
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
-        const base64 = reader.result;
-        setAvatar(base64);
-        persistProfileAppearance(base64, avatarBgColor, 'Foto de perfil atualizada com sucesso!');
+        setAvatar(reader.result);
+        setAvatarError('');
+        setAvatarSuccess('');
       }
     };
     reader.readAsDataURL(file);
@@ -315,23 +370,33 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
         </span>
       </div>
 
-      {/* 0. Foto de Perfil ou Cor de Fundo */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200 shadow-2xs space-y-5">
-        <div className="border-b border-stone-100 pb-3">
-          <h4 className="text-base font-bold font-serif text-stone-900 flex items-center gap-2">
-            <Camera className="w-4 h-4 text-stone-600" />
-            <span>Foto de Perfil e Aparência</span>
-          </h4>
-          <p className="text-xs text-stone-500 mt-1">
-            Envie uma foto do seu aparelho ou escolha uma cor de fundo para o seu perfil quando estiver sem foto.
-          </p>
+      {/* 0. Dados Pessoais, Foto de Perfil e Aparência */}
+      <form
+        onSubmit={handleSaveProfileAppearance}
+        className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200 shadow-2xs space-y-5"
+      >
+        <div className="border-b border-stone-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h4 className="text-base font-bold font-serif text-stone-900 flex items-center gap-2">
+              <Camera className="w-4 h-4 text-stone-600" />
+              <span>Dados Pessoais, Foto de Perfil e Aparência</span>
+            </h4>
+            <p className="text-xs text-stone-500 mt-1">
+              Altere seu nome, localização, foto de perfil ou cor de fundo e clique em Salvar Alterações.
+            </p>
+          </div>
+          {hasUnsavedProfileChanges && (
+            <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold self-start sm:self-auto">
+              Alterações não salvas
+            </span>
+          )}
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
           <AvatarDisplay
             src={avatar}
             bgColor={avatarBgColor}
-            name={currentUser.name}
+            name={profileName || currentUser.name}
             className="w-20 h-20 rounded-2xl border-2 border-stone-200 shadow-sm shrink-0"
             textClassName="text-2xl"
           />
@@ -360,7 +425,8 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
                   type="button"
                   onClick={() => {
                     setAvatar('');
-                    persistProfileAppearance('', avatarBgColor, 'Foto removida. Você pode escolher uma cor de fundo abaixo.');
+                    setAvatarSuccess('');
+                    setAvatarError('');
                   }}
                   className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
@@ -376,10 +442,65 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
                 selectedColor={avatarBgColor}
                 onChange={(color) => {
                   setAvatarBgColor(color);
-                  persistProfileAppearance('', color, 'Cor de fundo do perfil atualizada!');
+                  setAvatarSuccess('');
                 }}
               />
             )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+          <div>
+            <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+              Nome Completo *
+            </label>
+            <input
+              type="text"
+              required
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+              placeholder="Seu nome completo"
+              className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-stone-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+              CPF
+            </label>
+            <input
+              type="text"
+              value={profileCpf}
+              onChange={(e) => setProfileCpf(e.target.value)}
+              placeholder="000.000.000-00"
+              className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-stone-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+              Bairro
+            </label>
+            <input
+              type="text"
+              value={profileNeighborhood}
+              onChange={(e) => setProfileNeighborhood(e.target.value)}
+              placeholder="Ex: Centro, Vila do Tinguá, São Roque..."
+              className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-stone-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+              Cidade
+            </label>
+            <input
+              type="text"
+              value={profileCity}
+              onChange={(e) => setProfileCity(e.target.value)}
+              placeholder="Queimados"
+              className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-stone-500"
+            />
           </div>
         </div>
 
@@ -396,7 +517,19 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
             <span>{avatarSuccess}</span>
           </div>
         )}
-      </div>
+
+        <div className="flex justify-end pt-1">
+          <button
+            type="submit"
+            id="btn-save-account-profile"
+            disabled={profileSaving}
+            className={`px-6 py-2.5 text-white font-bold text-xs rounded-xl shadow-xs flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer ${accentBtnClass}`}
+          >
+            <Save className="w-4 h-4" />
+            <span>{profileSaving ? 'Salvando...' : 'Salvar Alterações'}</span>
+          </button>
+        </div>
+      </form>
 
       {/* 1. Alterar E-mail e Telefone */}
       <form

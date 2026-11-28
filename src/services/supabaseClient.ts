@@ -347,6 +347,21 @@ export const authService = {
 
   async updateUserProfile(user: AppUser): Promise<boolean> {
     StorageService.saveUser(user);
+    const currentSessionUser = StorageService.getCurrentUser();
+    if (currentSessionUser && currentSessionUser.id === user.id) {
+      StorageService.setCurrentUser(user);
+    }
+
+    const { password: _pw, ...safeUserPayload } = user;
+    try {
+      await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(safeUserPayload),
+      });
+    } catch {
+      // Best-effort API sync
+    }
 
     if (!supabase) {
       return true;
@@ -356,21 +371,37 @@ export const authService = {
       const { data: { session } } = await supabase.auth.getSession();
       const targetId = session?.user?.id || user.id;
 
-      await supabase
+      const basePayload = {
+        name: user.name,
+        cpf: user.cpf || null,
+        phone: user.phone || '',
+        city: user.city || 'Queimados',
+        neighborhood: user.neighborhood || 'Queimados',
+        avatar: user.avatar || '',
+        farm_name: user.farmName || null,
+        producer_id: user.producerId || user.farmId || null,
+      };
+
+      const fullPayload = {
+        ...basePayload,
+        avatar_bg_color: user.avatarBgColor || '#4E553D',
+        cover_bg_color: user.coverBgColor || '#1F6B38',
+      };
+
+      const { error: updateErr } = await supabase
         .from('profiles')
-        .update({
-          name: user.name,
-          cpf: user.cpf || null,
-          phone: user.phone || '',
-          city: user.city || 'Queimados',
-          neighborhood: user.neighborhood || 'Queimados',
-          avatar: user.avatar || '',
-          avatar_bg_color: user.avatarBgColor || '#4E553D',
-          cover_bg_color: user.coverBgColor || '#1F6B38',
-          farm_name: user.farmName || null,
-          producer_id: user.producerId || user.farmId || null,
-        })
+        .update(fullPayload)
         .eq('id', targetId);
+
+      if (updateErr) {
+        const msg = (updateErr.message || '').toLowerCase();
+        if (msg.includes('avatar_bg_color') || msg.includes('cover_bg_color')) {
+          await supabase
+            .from('profiles')
+            .update(basePayload)
+            .eq('id', targetId);
+        }
+      }
 
       if (session?.user) {
         await supabase.auth.updateUser({
@@ -886,42 +917,57 @@ export const productsService = {
         return localProducts;
       }
 
-      const mapped = data.map((item: any) => ({
-        id: item.id,
-        producerId: item.producer_id,
-        producerName: item.producer_name,
-        producerFarm: item.producer_farm,
-        producerDistanceKm: Number(item.producer_distance_km || 0),
-        title: item.title,
-        description: item.description || '',
-        price: Number(item.price || 0),
-        unit: item.unit || 'un',
-        category: item.category,
-        images: item.images || [],
-        stock: Number(item.stock || 0),
-        harvestDate: item.harvest_date || '',
-        organic: Boolean(item.organic),
-        certifications: item.certifications || [],
-        nutritionHighlights: item.nutrition_highlights || [],
-        freshnessScore: Number(item.freshness_score || 10),
-        isSeasonal: Boolean(item.is_seasonal),
-        featured: Boolean(item.featured),
-        storageTips: item.storage_tips || '',
-        clicksCount: Number(item.clicks_count || 0),
-        ordersCount: Number(item.orders_count || 0)
-      }));
-      if (mapped.length > 0) {
-        StorageService.setProducts(mapped);
+      const localById = new Map<string, Product>(localProducts.map((p) => [p.id, p]));
+      const mapped: Product[] = data.map((item: any) => {
+        const localMatch = localById.get(item.id);
+        return {
+          id: item.id,
+          producerId: item.producer_id,
+          producerName: item.producer_name,
+          producerFarm: item.producer_farm,
+          producerDistanceKm: Number(item.producer_distance_km || 0),
+          itemType: localMatch?.itemType || 'produto',
+          title: item.title,
+          description: item.description || '',
+          price: Number(item.price || 0),
+          unit: item.unit || 'un',
+          category: item.category,
+          customCategory: localMatch?.customCategory,
+          images: item.images || [],
+          stock: Number(item.stock || 0),
+          harvestDate: item.harvest_date || '',
+          organic: Boolean(item.organic),
+          certifications: item.certifications || [],
+          nutritionHighlights: item.nutrition_highlights || [],
+          freshnessScore: Number(item.freshness_score || 10),
+          isSeasonal: Boolean(item.is_seasonal),
+          featured: Boolean(item.featured),
+          storageTips: item.storage_tips || '',
+          clicksCount: Number(item.clicks_count || 0),
+          ordersCount: Number(item.orders_count || 0),
+          rating: localMatch?.rating,
+          reviewCount: localMatch?.reviewCount,
+          createdAt: item.created_at || localMatch?.createdAt,
+        };
+      });
+
+      // Preserve any locally created products that haven't been synced to Supabase yet
+      const remoteIds = new Set(mapped.map((p) => p.id));
+      const localOnly = localProducts.filter((p) => !remoteIds.has(p.id));
+      const merged = [...localOnly, ...mapped];
+
+      if (merged.length > 0) {
+        StorageService.setProducts(merged);
       }
-      return mapped.length > 0 ? mapped : localProducts;
+      return merged.length > 0 ? merged : localProducts;
     } catch {
       return localProducts;
     }
   },
 
   async create(product: Product): Promise<Product> {
+    StorageService.saveProduct(product);
     if (!supabase) {
-      StorageService.saveProduct(product);
       return product;
     }
 
@@ -949,30 +995,26 @@ export const productsService = {
         storage_tips: product.storageTips
       };
 
-      const { data, error } = await supabase
+      await supabase
         .from('products')
-        .insert(row)
+        .upsert(row, { onConflict: 'id' })
         .select()
         .single();
 
-      if (error) {
-        StorageService.saveProduct(product);
-        return product;
-      }
       return product;
     } catch {
-      StorageService.saveProduct(product);
       return product;
     }
   },
 
   async update(id: string, product: Partial<Product>): Promise<boolean> {
+    const all = StorageService.getProducts();
+    const existing = all.find(p => p.id === id);
+    if (existing) {
+      StorageService.saveProduct({ ...existing, ...product });
+    }
+
     if (!supabase) {
-      const all = StorageService.getProducts();
-      const existing = all.find(p => p.id === id);
-      if (existing) {
-        StorageService.saveProduct({ ...existing, ...product });
-      }
       return true;
     }
 
@@ -984,6 +1026,8 @@ export const productsService = {
       if (product.description !== undefined) updateData.description = product.description;
       if (product.images) updateData.images = product.images;
       if (product.unit) updateData.unit = product.unit;
+      if (product.category) updateData.category = product.category;
+      if (product.harvestDate !== undefined) updateData.harvest_date = product.harvestDate;
 
       const { error } = await supabase
         .from('products')

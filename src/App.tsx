@@ -12,7 +12,7 @@ import {
   SellerReport,
   AppFeedback,
 } from './types';
-import { StorageService, UserAddressConfig, reconcileProducersWithUsers } from './services/storage';
+import { StorageService, UserAddressConfig, reconcileProducersWithUsers, buildProducerFromUser } from './services/storage';
 import { authService, appFeedbacksService, producersService, productsService, usersService } from './services/supabaseClient';
 
 // Screens & Layout
@@ -234,14 +234,31 @@ export default function App() {
   // Product save/delete (Seller/Admin)
   const handleSaveProduct = (prod: Product) => {
     const exists = products.some((p) => p.id === prod.id);
-    if (exists) {
-      StorageService.saveProduct(prod);
-      productsService.update(prod.id, prod).catch(() => {});
-    } else {
-      StorageService.saveProduct(prod);
-      productsService.create(prod).catch(() => {});
-    }
+    StorageService.saveProduct(prod);
     setProducts(StorageService.getProducts());
+
+    const syncRemote = async () => {
+      if (currentUser?.role === 'producer') {
+        const currentProducers = StorageService.getProducers();
+        const hasProducer = currentProducers.some((p) => p.id === prod.producerId);
+        if (!hasProducer) {
+          const ensuredProducer = {
+            ...buildProducerFromUser(currentUser),
+            id: prod.producerId,
+          };
+          await producersService.upsert(ensuredProducer, currentUser.id).catch(() => {});
+          setProducers(StorageService.getProducers());
+        }
+      }
+
+      if (exists) {
+        await productsService.update(prod.id, prod).catch(() => {});
+      } else {
+        await productsService.create(prod).catch(() => {});
+      }
+    };
+
+    syncRemote().catch(() => {});
   };
 
   const handleDeleteProduct = (productId: string) => {
@@ -256,8 +273,12 @@ export default function App() {
   };
 
   // Seller save
-  const handleSaveProducer = (prod: Producer) => {
-    producersService.upsert(prod, currentUser?.id).catch(() => {});
+  const handleSaveProducer = async (prod: Producer) => {
+    try {
+      await producersService.upsert(prod, currentUser?.id);
+    } catch {
+      // LocalStorage already updated by upsert
+    }
     setProducers(StorageService.getProducers());
   };
 
@@ -463,7 +484,11 @@ export default function App() {
   const loggedInProducer: Producer | null =
     currentUser?.role === 'producer'
       ? producers.find(
-          (p) => p.id === currentUser.producerId || p.id === currentUser.farmId || p.id === currentUser.id
+          (p) =>
+            p.id === currentUser.producerId ||
+            p.id === currentUser.farmId ||
+            p.id === currentUser.id ||
+            p.id === `prod_${currentUser.id}`
         ) || {
           id: currentUser.producerId || currentUser.farmId || `prod_${currentUser.id}`,
           name: currentUser.name,

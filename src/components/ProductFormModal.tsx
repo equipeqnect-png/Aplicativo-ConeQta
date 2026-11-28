@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Package, Wrench, Camera, Upload, Trash2, Image as ImageIcon } from 'lucide-react';
+import { X, Package, Wrench, Camera, Upload, Trash2, Image as ImageIcon, Save } from 'lucide-react';
 import { Product, Producer } from '../types';
 
 interface ProductFormModalProps {
@@ -373,9 +373,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="flex-1 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"
+              id="btn-save-product-modal"
+              className="flex-1 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
-              Salvar no Catálogo
+              <Save className="w-4 h-4" />
+              <span>Salvar Alterações</span>
             </button>
           </div>
         </form>

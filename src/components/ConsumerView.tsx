@@ -15,9 +15,13 @@ import {
   UserCog,
   Upload,
   Trash2,
+  Save,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { Product, Producer, AppUser, ProducerStory, ReviewItem, Order } from '../types';
 import { UserAddressConfig, StorageService } from '../services/storage';
+import { authService } from '../services/supabaseClient';
 import { StoriesBar } from './StoriesBar';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
@@ -71,23 +75,98 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
   const [isPostStoryOpen, setIsPostStoryOpen] = useState(false);
   const profileAvatarInputRef = React.useRef<HTMLInputElement>(null);
 
+  // Editable consumer profile state
+  const [profileName, setProfileName] = useState(currentUser.name || '');
+  const [profileCpf, setProfileCpf] = useState(currentUser.cpf || '');
+  const [profilePhone, setProfilePhone] = useState(currentUser.phone || '');
+  const [profileNeighborhood, setProfileNeighborhood] = useState(currentUser.neighborhood || '');
+  const [profileCity, setProfileCity] = useState(currentUser.city || 'Queimados');
+  const [profileAvatar, setProfileAvatar] = useState(currentUser.avatar || '');
+  const [profileAvatarBgColor, setProfileAvatarBgColor] = useState(currentUser.avatarBgColor || '#4E553D');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileSaveSuccess, setProfileSaveSuccess] = useState('');
+  const [profileSaveError, setProfileSaveError] = useState('');
+
+  useEffect(() => {
+    setProfileName(currentUser.name || '');
+    setProfileCpf(currentUser.cpf || '');
+    setProfilePhone(currentUser.phone || '');
+    setProfileNeighborhood(currentUser.neighborhood || '');
+    setProfileCity(currentUser.city || 'Queimados');
+    setProfileAvatar(currentUser.avatar || '');
+    setProfileAvatarBgColor(currentUser.avatarBgColor || '#4E553D');
+  }, [
+    currentUser.id,
+    currentUser.name,
+    currentUser.cpf,
+    currentUser.phone,
+    currentUser.neighborhood,
+    currentUser.city,
+    currentUser.avatar,
+    currentUser.avatarBgColor,
+  ]);
+
+  const hasUnsavedProfileChanges =
+    profileName.trim() !== (currentUser.name || '').trim() ||
+    profileCpf.trim() !== (currentUser.cpf || '').trim() ||
+    profilePhone.trim() !== (currentUser.phone || '').trim() ||
+    profileNeighborhood.trim() !== (currentUser.neighborhood || '').trim() ||
+    profileCity.trim() !== (currentUser.city || 'Queimados').trim() ||
+    profileAvatar !== (currentUser.avatar || '') ||
+    profileAvatarBgColor !== (currentUser.avatarBgColor || '#4E553D');
+
   const handleConsumerAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || file.size > 6 * 1024 * 1024) return;
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      setProfileSaveError('A imagem selecionada é muito grande. Escolha uma foto de até 6MB.');
+      return;
+    }
     const reader = new FileReader();
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
-        const updatedUser: AppUser = {
-          ...currentUser,
-          avatar: reader.result,
-        };
-        StorageService.saveUser(updatedUser);
-        StorageService.setCurrentUser(updatedUser);
-        onUserUpdated?.(updatedUser);
+        setProfileAvatar(reader.result);
+        setProfileSaveError('');
+        setProfileSaveSuccess('');
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const handleSaveConsumerProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileSaveError('');
+    setProfileSaveSuccess('');
+
+    const trimmedName = profileName.trim();
+    if (!trimmedName) {
+      setProfileSaveError('Informe seu nome completo antes de salvar.');
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const updatedUser: AppUser = {
+        ...currentUser,
+        name: trimmedName,
+        cpf: profileCpf.trim() || undefined,
+        phone: profilePhone.trim(),
+        neighborhood: profileNeighborhood.trim() || 'Queimados',
+        city: profileCity.trim() || 'Queimados',
+        avatar: profileAvatar,
+        avatarBgColor: profileAvatarBgColor,
+      };
+      await authService.updateUserProfile(updatedUser);
+      StorageService.setCurrentUser(updatedUser);
+      onUserUpdated?.(updatedUser);
+      setProfileSaveSuccess('Alterações do perfil salvas com sucesso!');
+      setTimeout(() => setProfileSaveSuccess(''), 4500);
+    } catch {
+      setProfileSaveError('Não foi possível salvar as alterações do perfil. Tente novamente.');
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
   const loadStories = () => {
@@ -620,25 +699,39 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
 
       {/* VIEW: PROFILE */}
       {activePill === 'profile' && (
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200 space-y-6 shadow-2xs max-w-2xl mx-auto">
-          <div className="flex items-center gap-4 pb-4 border-b border-stone-100">
-            <AvatarDisplay
-              src={currentUser.avatar}
-              bgColor={currentUser.avatarBgColor || '#4E553D'}
-              name={currentUser.name}
-              className="w-16 h-16 rounded-2xl border border-stone-200 shadow-xs shrink-0"
-              textClassName="text-xl"
-            />
-            <div className="flex-1 min-w-0">
-              <h3 className="text-lg font-bold font-serif text-stone-900">{currentUser.name}</h3>
-              <p className="text-xs text-stone-500">{currentUser.email}</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-bold uppercase">
-                  Consumidor Verificado
-                </span>
-                <span className="text-[11px] text-stone-500">Queimados, RJ</span>
+        <form
+          onSubmit={handleSaveConsumerProfile}
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200 space-y-6 shadow-2xs max-w-2xl mx-auto"
+        >
+          <div className="flex items-center justify-between gap-4 pb-4 border-b border-stone-100">
+            <div className="flex items-center gap-4 min-w-0">
+              <AvatarDisplay
+                src={profileAvatar}
+                bgColor={profileAvatarBgColor}
+                name={profileName || currentUser.name}
+                className="w-16 h-16 rounded-2xl border border-stone-200 shadow-xs shrink-0"
+                textClassName="text-xl"
+              />
+              <div className="flex-1 min-w-0">
+                <h3 className="text-lg font-bold font-serif text-stone-900 truncate">
+                  {profileName || currentUser.name}
+                </h3>
+                <p className="text-xs text-stone-500 truncate">{currentUser.email}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-1">
+                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-bold uppercase">
+                    Consumidor Verificado
+                  </span>
+                  <span className="text-[11px] text-stone-500">
+                    {profileCity || 'Queimados'}, RJ
+                  </span>
+                </div>
               </div>
             </div>
+            {hasUnsavedProfileChanges && (
+              <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold shrink-0">
+                Alterações não salvas
+              </span>
+            )}
           </div>
 
           {/* Foto de perfil ou Cor de fundo */}
@@ -659,14 +752,13 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
                 <Upload className="w-3.5 h-3.5" />
                 <span>Carregar Foto do Aparelho</span>
               </button>
-              {currentUser.avatar && (
+              {profileAvatar && (
                 <button
                   type="button"
                   onClick={() => {
-                    const updatedUser: AppUser = { ...currentUser, avatar: '' };
-                    StorageService.saveUser(updatedUser);
-                    StorageService.setCurrentUser(updatedUser);
-                    onUserUpdated?.(updatedUser);
+                    setProfileAvatar('');
+                    setProfileSaveSuccess('');
+                    setProfileSaveError('');
                   }}
                   className="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
@@ -676,54 +768,136 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
               )}
             </div>
 
-            {!currentUser.avatar && (
+            {!profileAvatar && (
               <ColorPalettePicker
                 label="Cor de Fundo do Perfil (sem foto)"
-                selectedColor={currentUser.avatarBgColor || '#4E553D'}
+                selectedColor={profileAvatarBgColor}
                 onChange={(color) => {
-                  const updatedUser: AppUser = { ...currentUser, avatar: '', avatarBgColor: color };
-                  StorageService.saveUser(updatedUser);
-                  StorageService.setCurrentUser(updatedUser);
-                  onUserUpdated?.(updatedUser);
+                  setProfileAvatarBgColor(color);
+                  setProfileSaveSuccess('');
                 }}
               />
             )}
           </div>
 
-          <div className="space-y-3 text-xs">
-            <div className="p-3 bg-stone-50 rounded-xl flex justify-between items-center">
-              <span className="text-stone-500">CPF Cadastrado:</span>
-              <span className="font-bold text-stone-800">{currentUser.cpf || 'Não informado'}</span>
+          {/* Dados Pessoais Editáveis */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+                Nome Completo *
+              </label>
+              <input
+                type="text"
+                required
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                placeholder="Seu nome completo"
+                className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#4E553D]"
+              />
             </div>
-            <div className="p-3 bg-stone-50 rounded-xl flex justify-between items-center">
-              <span className="text-stone-500">Endereço de Referência:</span>
+
+            <div>
+              <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+                CPF
+              </label>
+              <input
+                type="text"
+                value={profileCpf}
+                onChange={(e) => setProfileCpf(e.target.value)}
+                placeholder="000.000.000-00"
+                className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#4E553D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+                Telefone / WhatsApp
+              </label>
+              <input
+                type="text"
+                value={profilePhone}
+                onChange={(e) => setProfilePhone(e.target.value)}
+                placeholder="(21) 99999-9999"
+                className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#4E553D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+                Bairro
+              </label>
+              <input
+                type="text"
+                value={profileNeighborhood}
+                onChange={(e) => setProfileNeighborhood(e.target.value)}
+                placeholder="Seu bairro"
+                className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#4E553D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider mb-1.5">
+                Cidade
+              </label>
+              <input
+                type="text"
+                value={profileCity}
+                onChange={(e) => setProfileCity(e.target.value)}
+                placeholder="Queimados"
+                className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-800 focus:bg-white focus:outline-hidden focus:border-[#4E553D]"
+              />
+            </div>
+          </div>
+
+          <div className="p-3 bg-stone-50 rounded-xl flex justify-between items-center text-xs gap-2">
+            <div>
+              <span className="text-stone-500 block text-[10px] font-bold uppercase">Localização de Referência</span>
               <span className="font-bold text-stone-800">
                 {currentAddress.address} • {currentAddress.neighborhood}
               </span>
             </div>
-            <div className="p-3 bg-stone-50 rounded-xl flex justify-between items-center">
-              <span className="text-stone-500">Telefone / WhatsApp:</span>
-              <span className="font-bold text-stone-800">{currentUser.phone}</span>
-            </div>
-          </div>
-
-          <div className="pt-2 flex flex-col sm:flex-row gap-2">
             <button
               type="button"
               onClick={onOpenAddressModal}
-              className="flex-1 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              className="px-3 py-1.5 bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 font-bold text-[11px] rounded-lg transition-colors cursor-pointer shrink-0"
             >
-              Alterar Localização de Referência
+              Alterar Localização
+            </button>
+          </div>
+
+          {profileSaveError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-700 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{profileSaveError}</span>
+            </div>
+          )}
+
+          {profileSaveSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-800 font-medium">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{profileSaveSuccess}</span>
+            </div>
+          )}
+
+          <div className="pt-2 flex flex-col sm:flex-row gap-2">
+            <button
+              type="submit"
+              id="btn-save-consumer-profile"
+              disabled={isSavingProfile}
+              className="flex-1 py-2.5 bg-[#4E553D] hover:bg-[#3E452E] disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingProfile ? 'Salvando...' : 'Salvar Alterações'}</span>
             </button>
             <button
               type="button"
               onClick={() => setActivePill('conta')}
-              className="flex-1 py-2.5 bg-[#4E553D] hover:bg-[#3E452E] text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              className="flex-1 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs rounded-xl transition-colors cursor-pointer"
             >
-              Editar E-mail, Telefone ou Senha
+              Editar E-mail ou Senha
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {/* VIEW: CONFIGURAÇÕES DA CONTA */}

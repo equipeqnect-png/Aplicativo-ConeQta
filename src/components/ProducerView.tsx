@@ -40,7 +40,7 @@ import {
 import { Producer, Product, Order, ChatMessage, AppUser, ProducerStory, Category, Certification } from '../types';
 import { ProductFormModal } from './ProductFormModal';
 import { StorageService } from '../services/storage';
-import { authService } from '../services/supabaseClient';
+import { authService, productsService } from '../services/supabaseClient';
 import { StoryPostModal } from './StoryPostModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { EntrepreneurProfileModal } from './EntrepreneurProfileModal';
@@ -126,6 +126,12 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  // Catalog feedback & explicit save state
+  const [catalogSuccessMsg, setCatalogSuccessMsg] = useState('');
+  const [isSavingCatalog, setIsSavingCatalog] = useState(false);
+  const [recentlyAddedProductId, setRecentlyAddedProductId] = useState<string | null>(null);
+  const catalogMsgTimerRef = useRef<number | null>(null);
+
   // Hidden file input refs
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
@@ -199,7 +205,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   const weekDays = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 
   // Save Producer Handler
-  const handleSaveProperty = (e?: React.FormEvent) => {
+  const handleSaveProperty = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsSaving(true);
 
@@ -232,31 +238,34 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       }
     };
 
-    onSaveProducer(updated);
+    try {
+      await Promise.resolve(onSaveProducer(updated));
 
-    // Synchronize current logged-in user profile if linked
-    if (currentUser) {
-      const updatedUser: AppUser = {
-        ...currentUser,
-        name: producerName.trim() || currentUser.name,
-        phone: phone.trim() || currentUser.phone,
-        farmName: farmName.trim() || currentUser.farmName,
-        city: city.trim() || currentUser.city,
-        neighborhood: neighborhood.trim() || currentUser.neighborhood,
-        avatar: avatar.trim(),
-        avatarBgColor,
-        coverBgColor,
-      };
-      authService.updateUserProfile(updatedUser).catch(() => {});
-      StorageService.setCurrentUser(updatedUser);
-      onUserUpdated?.(updatedUser);
+      // Synchronize current logged-in user profile if linked
+      if (currentUser) {
+        const updatedUser: AppUser = {
+          ...currentUser,
+          name: producerName.trim() || currentUser.name,
+          phone: phone.trim() || currentUser.phone,
+          farmName: farmName.trim() || currentUser.farmName,
+          city: city.trim() || currentUser.city,
+          neighborhood: neighborhood.trim() || currentUser.neighborhood,
+          avatar: avatar.trim(),
+          avatarBgColor,
+          coverBgColor,
+        };
+        await authService.updateUserProfile(updatedUser);
+        StorageService.setCurrentUser(updatedUser);
+        onUserUpdated?.(updatedUser);
+      }
+
+      setSaveSuccessMsg('Perfil, endereço, contato e fotos atualizados com sucesso!');
+      setTimeout(() => {
+        setSaveSuccessMsg('');
+      }, 4500);
+    } finally {
+      setIsSaving(false);
     }
-
-    setIsSaving(false);
-    setSaveSuccessMsg('Perfil, endereço, contato e fotos atualizados com sucesso!');
-    setTimeout(() => {
-      setSaveSuccessMsg('');
-    }, 4500);
   };
 
   // Filter orders relevant to this producer
@@ -266,6 +275,44 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
 
   // Filter products of this producer
   const producerProducts = products.filter(p => p.producerId === currentProducer.id);
+
+  const showCatalogBanner = (message: string) => {
+    setCatalogSuccessMsg(message);
+    if (catalogMsgTimerRef.current) {
+      window.clearTimeout(catalogMsgTimerRef.current);
+    }
+    catalogMsgTimerRef.current = window.setTimeout(() => {
+      setCatalogSuccessMsg('');
+    }, 6000);
+  };
+
+  const handleCatalogProductSave = (savedProduct: Product) => {
+    const isNew = !editingProduct && !producerProducts.some((p) => p.id === savedProduct.id);
+    onSaveProduct(savedProduct);
+    setActiveTab('catalogo');
+    setIsProductModalOpen(false);
+    setEditingProduct(null);
+    setRecentlyAddedProductId(savedProduct.id);
+    showCatalogBanner(
+      isNew
+        ? 'Produto adicionado com sucesso!'
+        : 'Alterações do produto salvas com sucesso!'
+    );
+  };
+
+  const handleSaveCatalogChanges = async () => {
+    setIsSavingCatalog(true);
+    try {
+      await Promise.resolve(onSaveProducer(currentProducer));
+      for (const item of producerProducts) {
+        StorageService.saveProduct(item);
+        await productsService.create(item).catch(() => {});
+      }
+      showCatalogBanner('Alterações do catálogo salvas com sucesso!');
+    } finally {
+      setIsSavingCatalog(false);
+    }
+  };
 
   // Filter chats relevant to this producer
   const producerChats = chats.filter(
@@ -485,17 +532,53 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
               <h3 className="font-bold text-stone-900 text-base font-serif">Seu Catálogo de Produtos e Serviços</h3>
               <p className="text-xs text-stone-500">Divulgue seus produtos, serviços locais e valores de referência no catálogo de Queimados.</p>
             </div>
-            <button
-              onClick={() => {
-                setEditingProduct(null);
-                setIsProductModalOpen(true);
-              }}
-              className="px-4 py-2 bg-[#D35400] hover:bg-[#BA4A00] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors self-start sm:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Cadastrar Produto / Serviço</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                id="btn-add-catalog-product"
+                onClick={() => {
+                  setEditingProduct(null);
+                  setIsProductModalOpen(true);
+                }}
+                className="px-4 py-2 bg-[#D35400] hover:bg-[#BA4A00] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Cadastrar Produto / Serviço</span>
+              </button>
+
+              {producerProducts.length > 0 && (
+                <button
+                  type="button"
+                  id="btn-save-catalog-changes"
+                  disabled={isSavingCatalog}
+                  onClick={handleSaveCatalogChanges}
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSavingCatalog ? 'Salvando...' : 'Salvar Alterações'}</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {catalogSuccessMsg && (
+            <div
+              role="status"
+              className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs sm:text-sm text-emerald-800 shadow-xs"
+            >
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="font-bold">{catalogSuccessMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogSuccessMsg('')}
+                className="text-emerald-700 hover:text-emerald-900 font-bold p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {producerProducts.length === 0 ? (
             <div className="bg-white rounded-3xl p-10 text-center border border-stone-200 text-stone-400">
@@ -504,63 +587,95 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
               <p className="text-xs text-stone-400 mt-1">Clique em "Cadastrar Produto / Serviço" para exibir seus itens aos moradores.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {producerProducts.map((prod) => (
-                <div key={prod.id} className="bg-white rounded-3xl p-4 border border-stone-200 shadow-2xs flex flex-col justify-between">
-                  <div className="space-y-3">
-                    <div className="h-36 rounded-2xl overflow-hidden bg-stone-100 relative">
-                      <img
-                        src={prod.images?.[0] || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=80'}
-                        alt={prod.title}
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute top-2 left-2 bg-stone-900/75 text-white text-[10px] font-bold uppercase px-2 py-0.5 rounded-full">
-                        {prod.itemType === 'servico' ? 'Serviço' : 'Produto'}
-                      </span>
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                        <h4 className="font-bold text-stone-900 text-sm">{prod.title}</h4>
-                        {prod.category === 'outros' && prod.customCategory && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#D35400] border border-orange-200">
-                            {prod.customCategory}
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {producerProducts.map((prod) => (
+                  <div
+                    key={prod.id}
+                    className={`bg-white rounded-3xl p-4 border shadow-2xs flex flex-col justify-between transition-all ${
+                      recentlyAddedProductId === prod.id
+                        ? 'border-emerald-400 ring-2 ring-emerald-100'
+                        : 'border-stone-200'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="h-36 rounded-2xl overflow-hidden bg-stone-100 relative">
+                        <img
+                          src={prod.images?.[0] || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=80'}
+                          alt={prod.title}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-2 left-2 bg-stone-900/75 text-white text-[10px] font-bold uppercase px-2 py-0.5 rounded-full">
+                          {prod.itemType === 'servico' ? 'Serviço' : 'Produto'}
+                        </span>
+                        {recentlyAddedProductId === prod.id && (
+                          <span className="absolute top-2 right-2 bg-emerald-600 text-white text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shadow-xs">
+                            Salvo no Catálogo
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-stone-500 line-clamp-2 mt-0.5">{prod.description}</p>
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                          <h4 className="font-bold text-stone-900 text-sm">{prod.title}</h4>
+                          {prod.category === 'outros' && prod.customCategory && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#D35400] border border-orange-200">
+                              {prod.customCategory}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-stone-500 line-clamp-2 mt-0.5">{prod.description}</p>
+                      </div>
+                      <div className="flex items-baseline justify-between pt-1">
+                        <span className="text-base font-extrabold text-[#D35400]">
+                          R$ {prod.price.toFixed(2).replace('.', ',')} <span className="text-[10px] font-normal text-stone-500">/ {prod.unit}</span>
+                        </span>
+                        <span className="text-[10px] text-stone-500 font-medium">
+                          {prod.ordersCount || 0} vendas • ★ {(prod.rating || 0).toFixed(1)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-baseline justify-between pt-1">
-                      <span className="text-base font-extrabold text-[#D35400]">
-                        R$ {prod.price.toFixed(2).replace('.', ',')} <span className="text-[10px] font-normal text-stone-500">/ {prod.unit}</span>
-                      </span>
-                      <span className="text-[10px] text-stone-500 font-medium">
-                        {prod.ordersCount || 0} vendas • ★ {(prod.rating || 0).toFixed(1)}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="flex gap-2 pt-3 mt-3 border-t border-stone-100">
-                    <button
-                      onClick={() => {
-                        setEditingProduct(prod);
-                        setIsProductModalOpen(true);
-                      }}
-                      className="flex-1 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs rounded-xl flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Editar</span>
-                    </button>
-                    <button
-                      onClick={() => onDeleteProduct(prod.id)}
-                      className="p-1.5 text-red-500 hover:bg-red-50 rounded-xl cursor-pointer transition-colors"
-                      title="Excluir item"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex gap-2 pt-3 mt-3 border-t border-stone-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProduct(prod);
+                          setIsProductModalOpen(true);
+                        }}
+                        className="flex-1 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs rounded-xl flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProduct(prod.id)}
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-xl cursor-pointer transition-colors"
+                        title="Excluir item"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 border border-stone-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
+                <p className="text-xs text-stone-500 text-center sm:text-left">
+                  Adicionou ou editou itens? Confirme para garantir que todas as informações fiquem salvas no catálogo.
+                </p>
+                <button
+                  type="button"
+                  id="btn-save-catalog-changes-bottom"
+                  disabled={isSavingCatalog}
+                  onClick={handleSaveCatalogChanges}
+                  className="w-full sm:w-auto px-5 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSavingCatalog ? 'Salvando...' : 'Salvar Alterações'}</span>
+                </button>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1394,8 +1509,11 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       {/* Modal for Product Add/Edit */}
       <ProductFormModal
         isOpen={isProductModalOpen}
-        onClose={() => setIsProductModalOpen(false)}
-        onSave={onSaveProduct}
+        onClose={() => {
+          setIsProductModalOpen(false);
+          setEditingProduct(null);
+        }}
+        onSave={handleCatalogProductSave}
         currentProducer={currentProducer}
         productToEdit={editingProduct}
       />
