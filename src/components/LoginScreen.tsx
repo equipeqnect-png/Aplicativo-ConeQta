@@ -20,7 +20,12 @@ import { StorageService, buildProducerFromUser } from '../services/storage';
 import { authService, isSupabaseConfigured, producersService } from '../services/supabaseClient';
 
 interface LoginScreenProps {
-  onLogin: (roleOption: ActiveRoleOption, user: AppUser, welcomeNotice?: string) => void;
+  onLogin: (
+    roleOption: ActiveRoleOption,
+    user: AppUser,
+    welcomeNotice?: string,
+    options?: { isNewSignup?: boolean }
+  ) => void;
   users: AppUser[];
   onBackToLanding?: () => void;
   onReportProblem?: () => void;
@@ -324,14 +329,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       StorageService.saveUser(registeredUser);
 
       const welcomeNotice = needsEmailConfirmation
-        ? `Cadastro criado para ${registeredUser.email}! Atenção: no Supabase a confirmação de e-mail está ativa — confirme seu e-mail ou desative "Confirm email" no painel do Supabase para liberar o login em outros dispositivos.`
-        : `Cadastro realizado com sucesso para ${registeredUser.email}! Bem-vindo(a) ao ConeQta.`;
+        ? `Cadastro criado para ${registeredUser.email}! Complete os dados do seu perfil abaixo e clique em Salvar Alterações. (Lembrete: confirme seu e-mail no Supabase para liberar o login em outros dispositivos.)`
+        : `Cadastro realizado com sucesso para ${registeredUser.email}! Complete os dados do seu perfil abaixo e clique em Salvar Alterações.`;
 
-      // Log in and route
+      // Log in and route immediately to profile editing page
       if (regRole === 'producer') {
-        onLogin('producer', registeredUser, welcomeNotice);
+        onLogin('producer', registeredUser, welcomeNotice, { isNewSignup: true });
       } else {
-        onLogin('consumer', registeredUser, welcomeNotice);
+        onLogin('consumer', registeredUser, welcomeNotice, { isNewSignup: true });
       }
     } catch (err: any) {
       setRegError(err?.message || 'Erro ao criar conta. Tente novamente.');

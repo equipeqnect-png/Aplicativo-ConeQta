@@ -24,6 +24,7 @@ interface AccountSettingsTabProps {
   accentColor?: 'olive' | 'terracotta' | 'dark';
   onUserUpdated: (updatedUser: AppUser) => void;
   onAccountDeleted: () => void;
+  onProfileSaved?: (updatedUser: AppUser) => void;
 }
 
 export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
@@ -31,6 +32,7 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
   accentColor = 'olive',
   onUserUpdated,
   onAccountDeleted,
+  onProfileSaved,
 }) => {
   // Section 1: Email & Phone state
   const [email, setEmail] = useState(currentUser.email || '');
@@ -147,7 +149,8 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
       }
 
       onUserUpdated(updatedUser);
-      setAvatarSuccess('Alterações do perfil salvas com sucesso!');
+      setAvatarSuccess('Perfil atualizado com sucesso!');
+      onProfileSaved?.(updatedUser);
       setTimeout(() => setAvatarSuccess(''), 4500);
     } catch {
       setAvatarError('Não foi possível salvar as alterações do perfil. Tente novamente.');

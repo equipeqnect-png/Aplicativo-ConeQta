@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { Producer, Product, AppUser, ReviewItem, ProducerStory } from '../types';
 import { StorageService } from '../services/storage';
+import { authService } from '../services/supabaseClient';
 import { formatWhatsappWith55 } from '../utils/phone';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
@@ -49,6 +50,9 @@ interface EntrepreneurProfileModalProps {
   onAddToCart?: (product: Product) => void;
   onOpenProductDetail?: (product: Product) => void;
   onReportProducer?: (producer: Producer) => void;
+  successMessage?: string;
+  onClearSuccessMessage?: () => void;
+  onUserUpdated?: (user: AppUser) => void;
 }
 
 export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> = ({
@@ -60,7 +64,10 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
   onSaveProducer,
   onAddToCart: _onAddToCart,
   onOpenProductDetail,
-  onReportProducer
+  onReportProducer,
+  successMessage,
+  onClearSuccessMessage,
+  onUserUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<'descricao' | 'fotos' | 'catalogo' | 'avaliacoes' | 'stories'>('descricao');
   const [isEditing, setIsEditing] = useState(false);
@@ -100,10 +107,16 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
   const [stories, setStories] = useState<ProducerStory[]>([]);
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
   const [isPostStoryModalOpen, setIsPostStoryModalOpen] = useState(false);
+  const [localSavedProducer, setLocalSavedProducer] = useState<Producer | null>(null);
+  const [localSuccessMsg, setLocalSuccessMsg] = useState('');
 
   // Sync form state when producer changes or modal opens
   useEffect(() => {
-    if (!isOpen || !producer) return;
+    if (!isOpen || !producer) {
+      setLocalSuccessMsg('');
+      return;
+    }
+    setLocalSavedProducer(null);
     setIsEditing(false);
     setActiveTab('descricao');
     setFarmName(producer.farmName || '');
@@ -149,43 +162,72 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
 
   if (!isOpen || !producer) return null;
 
-  // Check if current user is the owner
-  const isOwner = !!currentUser && (currentUser.producerId === producer.id || currentUser.farmId === producer.id || currentUser.id === producer.id || currentUser.role === 'admin');
+  const displayProducer =
+    localSavedProducer && localSavedProducer.id === producer.id ? localSavedProducer : producer;
 
-  const producerProducts = products.filter(p => p.producerId === producer.id);
+  // Check if current user is the owner
+  const isOwner = !!currentUser && (currentUser.producerId === displayProducer.id || currentUser.farmId === displayProducer.id || currentUser.id === displayProducer.id || currentUser.role === 'admin');
+
+  const producerProducts = products.filter(p => p.producerId === displayProducer.id);
 
   const loadData = () => {
-    const pReviews = StorageService.getReviewsForProducer(producer.id);
+    const pReviews = StorageService.getReviewsForProducer(displayProducer.id);
     setReviews(pReviews);
-    const pStories = StorageService.getStoriesForProducer(producer.id);
+    const pStories = StorageService.getStoriesForProducer(displayProducer.id);
     setStories(pStories);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanPhone = phone.trim();
     const updated: Producer = {
-      ...producer,
-      farmName,
-      name,
-      tagline,
-      bio,
-      story,
-      specialty,
-      phone,
-      whatsapp: formatWhatsappWith55(whatsapp.trim() || phone.trim()),
+      ...displayProducer,
+      farmName: farmName.trim() || displayProducer.farmName,
+      name: name.trim() || displayProducer.name,
+      tagline: tagline.trim(),
+      bio: bio.trim(),
+      story: story.trim(),
+      specialty: specialty.trim(),
+      phone: cleanPhone,
+      whatsapp: formatWhatsappWith55(whatsapp.trim() || cleanPhone),
       coverImage,
       coverBgColor,
       avatar,
       avatarBgColor,
       galleryImages: photosList,
       location: {
-        ...producer.location,
-        neighborhood,
-        address,
+        ...displayProducer.location,
+        neighborhood: neighborhood.trim(),
+        address: address.trim(),
       }
     };
-    onSaveProducer(updated);
+    setLocalSavedProducer(updated);
+    await Promise.resolve(onSaveProducer(updated));
+
+    if (
+      currentUser &&
+      currentUser.role === 'producer' &&
+      (currentUser.producerId === updated.id ||
+        currentUser.farmId === updated.id ||
+        currentUser.id === updated.id)
+    ) {
+      const updatedUser: AppUser = {
+        ...currentUser,
+        name: updated.name,
+        phone: updated.phone || currentUser.phone,
+        farmName: updated.farmName,
+        neighborhood: updated.location.neighborhood || currentUser.neighborhood,
+        avatar: updated.avatar || '',
+        avatarBgColor: updated.avatarBgColor || currentUser.avatarBgColor,
+        coverBgColor: updated.coverBgColor || currentUser.coverBgColor,
+      };
+      await authService.updateUserProfile(updatedUser).catch(() => {});
+      StorageService.setCurrentUser(updatedUser);
+      onUserUpdated?.(updatedUser);
+    }
+
     setIsEditing(false);
+    setLocalSuccessMsg('Perfil atualizado com sucesso!');
   };
 
   const handleGalleryDeviceUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -293,9 +335,9 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
         {/* Header Cover Banner */}
         <div className="relative h-48 sm:h-56 w-full bg-stone-800 shrink-0">
           <CoverDisplay
-            src={isEditing ? coverImage : producer.coverImage}
-            bgColor={isEditing ? coverBgColor : producer.coverBgColor}
-            alt={producer.farmName}
+            src={isEditing ? coverImage : displayProducer.coverImage}
+            bgColor={isEditing ? coverBgColor : displayProducer.coverBgColor}
+            alt={displayProducer.farmName}
             className="w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-stone-900/90 via-stone-900/30 to-transparent" />
@@ -306,7 +348,7 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
               <button
                 id="profile-report-seller-btn"
                 type="button"
-                onClick={() => onReportProducer(producer)}
+                onClick={() => onReportProducer(displayProducer)}
                 title="Denunciar vendedor por golpe ou atividade suspeita"
                 className="px-3 h-9 rounded-full bg-red-600/90 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md backdrop-blur-xs transition-colors cursor-pointer"
               >
@@ -340,9 +382,9 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
             <div className="flex items-center gap-3">
               <div className="relative">
                 <AvatarDisplay
-                  src={isEditing ? avatar : producer.avatar}
-                  bgColor={isEditing ? avatarBgColor : producer.avatarBgColor}
-                  name={producer.name || producer.farmName}
+                  src={isEditing ? avatar : displayProducer.avatar}
+                  bgColor={isEditing ? avatarBgColor : displayProducer.avatarBgColor}
+                  name={displayProducer.name || displayProducer.farmName}
                   className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-2 border-white shadow-md"
                   textClassName="text-xl sm:text-2xl"
                 />
@@ -358,12 +400,12 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
               </div>
               <div>
                 <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider block">
-                  Empreendimento Local • Queimados, RJ
+                  Empreendimento Local • {displayProducer.location.city || 'Queimados'}, {displayProducer.location.state || 'RJ'}
                 </span>
                 <h2 className="text-xl sm:text-2xl font-bold font-serif leading-tight">
-                  {producer.farmName}
+                  {displayProducer.farmName}
                 </h2>
-                <p className="text-xs text-stone-200">{producer.name}</p>
+                <p className="text-xs text-stone-200">{displayProducer.name}</p>
               </div>
             </div>
 
@@ -450,6 +492,29 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
 
         {/* Modal Body */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 bg-white">
+          {(localSuccessMsg || successMessage) && (
+            <div
+              role="status"
+              id="profile-modal-success-banner"
+              className="mb-5 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs sm:text-sm text-emerald-800 shadow-xs"
+            >
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="font-bold">{localSuccessMsg || successMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalSuccessMsg('');
+                  onClearSuccessMessage?.();
+                }}
+                className="text-emerald-700 hover:text-emerald-900 font-bold p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {/* TAB 1: DESCRIÇÃO DA EMPRESA */}
           {activeTab === 'descricao' && (
             <div>
@@ -659,10 +724,10 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
                     </button>
                     <button
                       type="submit"
-                      className="px-6 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm"
+                      className="px-6 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm cursor-pointer"
                     >
                       <Save className="w-4 h-4" />
-                      <span>Salvar Alterações no Banco de Dados</span>
+                      <span>Salvar Alterações</span>
                     </button>
                   </div>
                 </form>
@@ -670,15 +735,20 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
                 <div className="space-y-6">
                   {/* Bio & Story */}
                   <div>
+                    {displayProducer.tagline && (
+                      <p className="text-xs font-bold uppercase tracking-wider text-emerald-800 mb-1.5">
+                        {displayProducer.tagline}
+                      </p>
+                    )}
                     <h3 className="font-serif font-bold text-stone-900 text-lg mb-2">Sobre a Empresa</h3>
                     <p className="text-stone-700 text-sm leading-relaxed mb-4">
-                      {producer.bio}
+                      {displayProducer.bio}
                     </p>
-                    {producer.story && (
+                    {displayProducer.story && (
                       <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200">
                         <h4 className="font-bold text-xs uppercase tracking-wider text-emerald-800 mb-1">Nossa História</h4>
                         <p className="text-xs sm:text-sm text-stone-600 leading-relaxed italic">
-                          "{producer.story}"
+                          "{displayProducer.story}"
                         </p>
                       </div>
                     )}
@@ -688,23 +758,66 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200">
                       <span className="text-xs font-bold text-stone-500 uppercase tracking-wider block mb-1">Especialidade</span>
-                      <p className="text-sm font-bold text-stone-800">{producer.specialty}</p>
+                      <p className="text-sm font-bold text-stone-800">{displayProducer.specialty || 'Comércio Local'}</p>
+                      {displayProducer.establishedYear && (
+                        <p className="text-xs text-stone-500 mt-1">Desde {displayProducer.establishedYear}</p>
+                      )}
                     </div>
 
                     <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200">
                       <span className="text-xs font-bold text-stone-500 uppercase tracking-wider block mb-1">Localização</span>
-                      <p className="text-sm font-bold text-stone-800 flex items-center gap-1">
-                        <MapPin className="w-4 h-4 text-emerald-600" />
-                        <span>{producer.location.neighborhood || 'Queimados'}, {producer.location.city} - {producer.location.state}</span>
+                      <p className="text-sm font-bold text-stone-800 flex items-start gap-1">
+                        <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>
+                          {displayProducer.location.address ? `${displayProducer.location.address} • ` : ''}
+                          {displayProducer.location.neighborhood || 'Queimados'}, {displayProducer.location.city} - {displayProducer.location.state}
+                        </span>
                       </p>
                     </div>
                   </div>
 
+                  {/* Harvest / Service days & delivery methods */}
+                  {(displayProducer.harvestDays?.length > 0 || displayProducer.deliveryMethods?.length > 0 || displayProducer.certifications?.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {displayProducer.harvestDays?.length > 0 && (
+                        <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200">
+                          <span className="text-xs font-bold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                            <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Dias de Atendimento</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {displayProducer.harvestDays.map((day) => (
+                              <span key={day} className="px-2.5 py-1 bg-white border border-stone-200 rounded-lg text-[11px] font-semibold text-stone-700">
+                                {day}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {displayProducer.deliveryMethods?.length > 0 && (
+                        <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200">
+                          <span className="text-xs font-bold text-stone-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                            <Truck className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Métodos de Entrega</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {displayProducer.deliveryMethods.map((method) => (
+                              <span key={method} className="px-2.5 py-1 bg-white border border-stone-200 rounded-lg text-[11px] font-semibold text-stone-700">
+                                {method}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Contact & Safety Buttons */}
                   <div className="flex flex-wrap items-center gap-3 pt-2">
-                    {(producer.whatsapp || producer.phone) && (
+                    {(displayProducer.whatsapp || displayProducer.phone) && (
                       <a
-                        href={`https://wa.me/${formatWhatsappWith55(producer.whatsapp || producer.phone)}`}
+                        href={`https://wa.me/${formatWhatsappWith55(displayProducer.whatsapp || displayProducer.phone)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition-all"
@@ -713,16 +826,16 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
                         <span>Conversar no WhatsApp</span>
                       </a>
                     )}
-                    {producer.phone && (
+                    {displayProducer.phone && (
                       <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-100 text-stone-800 text-sm font-medium border border-stone-200">
                         <Phone className="w-4 h-4 text-stone-600" />
-                        <span>{producer.phone}</span>
+                        <span>{displayProducer.phone}</span>
                       </div>
                     )}
                     {onReportProducer && (
                       <button
                         type="button"
-                        onClick={() => onReportProducer(producer)}
+                        onClick={() => onReportProducer(displayProducer)}
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-sm font-bold border border-red-200 transition-colors cursor-pointer"
                       >
                         <Flag className="w-4 h-4" />

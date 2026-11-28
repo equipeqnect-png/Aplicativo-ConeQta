@@ -49,6 +49,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => StorageService.getCurrentUser());
   const [isDiagnosticModalOpen, setIsDiagnosticModalOpen] = useState(false);
   const [welcomeNotice, setWelcomeNotice] = useState<string>('');
+  const [openProfileEditOnEntry, setOpenProfileEditOnEntry] = useState(false);
   const currentRoleOption: ActiveRoleOption = getRoleOptionForUser(currentUser);
 
   // Persistence State
@@ -200,10 +201,16 @@ export default function App() {
   }, [currentUser]);
 
   // Login handler
-  const handleLogin = (param1: ActiveRoleOption | AppUser, param2?: AppUser | ActiveRoleOption, notice?: string) => {
+  const handleLogin = (
+    param1: ActiveRoleOption | AppUser,
+    param2?: AppUser | ActiveRoleOption,
+    notice?: string,
+    options?: { isNewSignup?: boolean }
+  ) => {
     const user = (typeof param1 === 'string' ? param2 : param1) as AppUser;
     setCurrentUser(user);
     StorageService.setCurrentUser(user);
+    setOpenProfileEditOnEntry(Boolean(options?.isNewSignup));
     if (notice) {
       setWelcomeNotice(notice);
     } else {
@@ -231,6 +238,7 @@ export default function App() {
   const handleLogout = () => {
     setCurrentUser(null);
     setProblemReports([]);
+    setOpenProfileEditOnEntry(false);
     StorageService.logout();
     authService.signOut().catch(() => {});
     setActiveScreen('landing');
@@ -240,6 +248,7 @@ export default function App() {
   const handleSwitchAccount = () => {
     setCurrentUser(null);
     setProblemReports([]);
+    setOpenProfileEditOnEntry(false);
     StorageService.logout();
     authService.signOut().catch(() => {});
     setActiveScreen('login');
@@ -639,6 +648,8 @@ export default function App() {
             onReportProducer={(prod) => setReportingProducer(prod)}
             onUserUpdated={handleUpdateCurrentUser}
             onAccountDeleted={handleAccountDeleted}
+            openProfileEditOnEntry={openProfileEditOnEntry}
+            onConsumeOpenProfileEdit={() => setOpenProfileEditOnEntry(false)}
           />
         )}
 
@@ -657,6 +668,8 @@ export default function App() {
             onSaveProducer={handleSaveProducer}
             onUserUpdated={handleUpdateCurrentUser}
             onAccountDeleted={handleAccountDeleted}
+            openProfileEditOnEntry={openProfileEditOnEntry}
+            onConsumeOpenProfileEdit={() => setOpenProfileEditOnEntry(false)}
           />
         )}
 

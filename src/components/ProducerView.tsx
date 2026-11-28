@@ -62,6 +62,8 @@ interface ProducerViewProps {
   onSaveProducer: (producer: Producer) => void;
   onUserUpdated?: (user: AppUser) => void;
   onAccountDeleted?: () => void;
+  openProfileEditOnEntry?: boolean;
+  onConsumeOpenProfileEdit?: () => void;
 }
 
 export const ProducerView: React.FC<ProducerViewProps> = ({
@@ -77,9 +79,13 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   onSaveProducer,
   onUserUpdated,
   onAccountDeleted,
+  openProfileEditOnEntry = false,
+  onConsumeOpenProfileEdit,
 }) => {
   // Tabs: Catálogo, Stories, Conversas, Propriedade, Avaliar Aplicativo, Configurações da Conta
-  const [activeTab, setActiveTab] = useState<'catalogo' | 'stories' | 'conversas' | 'propriedade' | 'feedback' | 'conta'>('catalogo');
+  const [activeTab, setActiveTab] = useState<'catalogo' | 'stories' | 'conversas' | 'propriedade' | 'feedback' | 'conta'>(
+    openProfileEditOnEntry ? 'propriedade' : 'catalogo'
+  );
 
   // Stories state
   const [producerStories, setProducerStories] = useState<ProducerStory[]>([]);
@@ -90,6 +96,8 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isPreviewProfileOpen, setIsPreviewProfileOpen] = useState(false);
+  const [savedProducerPreview, setSavedProducerPreview] = useState<Producer | null>(null);
+  const [profileModalSuccessMsg, setProfileModalSuccessMsg] = useState('');
 
   // Chat message input
   const [replyText, setReplyText] = useState('');
@@ -165,6 +173,13 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
     setDeliveryMethods(currentProducer.deliveryMethods || ['Entrega Local em Queimados', 'Retirada no Sítio']);
     setCertifications(currentProducer.certifications || ['familiar']);
   }, [currentProducer]);
+
+  useEffect(() => {
+    if (openProfileEditOnEntry) {
+      setActiveTab('propriedade');
+      onConsumeOpenProfileEdit?.();
+    }
+  }, [openProfileEditOnEntry, onConsumeOpenProfileEdit]);
 
   const loadStories = () => {
     setProducerStories(StorageService.getStoriesForProducer(currentProducer.id));
@@ -244,6 +259,20 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
     try {
       await Promise.resolve(onSaveProducer(updated));
 
+      // Sync seller/store name changes into this seller's catalog items
+      const sellerProducts = products.filter((p) => p.producerId === updated.id);
+      for (const item of sellerProducts) {
+        if (item.producerName !== updated.name || item.producerFarm !== updated.farmName) {
+          const syncedProduct: Product = {
+            ...item,
+            producerName: updated.name,
+            producerFarm: updated.farmName,
+          };
+          StorageService.saveProduct(syncedProduct);
+          await productsService.create(syncedProduct).catch(() => {});
+        }
+      }
+
       // Synchronize current logged-in user profile if linked
       if (currentUser) {
         const updatedUser: AppUser = {
@@ -262,10 +291,14 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
         onUserUpdated?.(updatedUser);
       }
 
-      setSaveSuccessMsg('Perfil, endereço, contato e fotos atualizados com sucesso!');
+      setSavedProducerPreview(updated);
+      setSaveSuccessMsg('Perfil atualizado com sucesso!');
+      setProfileModalSuccessMsg('Perfil atualizado com sucesso!');
+      setIsPreviewProfileOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       setTimeout(() => {
         setSaveSuccessMsg('');
-      }, 4500);
+      }, 6000);
     } finally {
       setIsSaving(false);
     }
@@ -792,39 +825,16 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       {activeTab === 'propriedade' && (
         <form onSubmit={handleSaveProperty} className="space-y-6 max-w-4xl mx-auto">
           
-          {/* Header & Quick Save */}
-          <div className="bg-white rounded-3xl p-6 border border-stone-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-bold text-[#D35400] uppercase tracking-wider mb-1">
-                <Store className="w-4 h-4" />
-                <span>Gestão do Perfil e Loja</span>
-              </div>
-              <h3 className="font-bold text-stone-900 text-xl font-serif">Editar Perfil</h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Atualize o nome da propriedade, endereço, dados de contato, foto de perfil, capa e galeria de fotos da loja.
-              </p>
+          {/* Header */}
+          <div className="bg-white rounded-3xl p-6 border border-stone-200 shadow-2xs">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#D35400] uppercase tracking-wider mb-1">
+              <Store className="w-4 h-4" />
+              <span>Gestão do Perfil e Loja</span>
             </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsPreviewProfileOpen(true)}
-                className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5 text-stone-500" />
-                <span>Pré-visualizar Perfil</span>
-              </button>
-
-              <button
-                type="submit"
-                id="btn-save-producer-property"
-                disabled={isSaving}
-                className="px-5 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Save className="w-4 h-4" />
-                <span>{isSaving ? 'Salvando...' : 'Salvar Alterações'}</span>
-              </button>
-            </div>
+            <h3 className="font-bold text-stone-900 text-xl font-serif">Editar Perfil</h3>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Preencha ou atualize os dados da sua loja, endereço, contato, foto de perfil, capa e galeria e clique em Salvar Alterações ao final da página.
+            </p>
           </div>
 
           {/* Success Notification Banner */}
@@ -1477,6 +1487,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
             <div className="flex items-center gap-3 w-full sm:w-auto">
               <button
                 type="button"
+                id="btn-view-producer-profile-bottom"
                 onClick={() => setIsPreviewProfileOpen(true)}
                 className="flex-1 sm:flex-none px-4 py-3 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-bold transition-colors cursor-pointer"
               >
@@ -1485,6 +1496,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
 
               <button
                 type="submit"
+                id="btn-save-producer-property"
                 disabled={isSaving}
                 className="flex-1 sm:flex-none px-6 py-3 bg-[#D35400] hover:bg-[#BA4A00] disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
@@ -1513,6 +1525,10 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
           accentColor="terracotta"
           onUserUpdated={(updated) => onUserUpdated?.(updated)}
           onAccountDeleted={() => onAccountDeleted?.()}
+          onProfileSaved={() => {
+            setProfileModalSuccessMsg('Perfil atualizado com sucesso!');
+            setIsPreviewProfileOpen(true);
+          }}
         />
       )}
 
@@ -1554,14 +1570,21 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
         />
       )}
 
-      {/* Preview Modal for Entrepreneur Profile */}
+      {/* Preview / Updated Profile Modal for Entrepreneur Profile */}
       <EntrepreneurProfileModal
         isOpen={isPreviewProfileOpen}
-        onClose={() => setIsPreviewProfileOpen(false)}
-        producer={currentProducer}
+        onClose={() => {
+          setIsPreviewProfileOpen(false);
+          setSavedProducerPreview(null);
+          setProfileModalSuccessMsg('');
+        }}
+        producer={savedProducerPreview || currentProducer}
         products={products}
         currentUser={currentUser}
         onSaveProducer={onSaveProducer}
+        successMessage={profileModalSuccessMsg}
+        onClearSuccessMessage={() => setProfileModalSuccessMsg('')}
+        onUserUpdated={onUserUpdated}
       />
 
     </div>
