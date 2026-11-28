@@ -36,6 +36,7 @@ import { Producer, Product, AppUser, ReviewItem, ProducerStory } from '../types'
 import { StorageService } from '../services/storage';
 import { authService } from '../services/supabaseClient';
 import { formatWhatsappWith55 } from '../utils/phone';
+import { compressImageFile } from '../utils/image';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
 import { AvatarDisplay, CoverDisplay, ColorPalettePicker } from './ProfileMedia';
@@ -230,36 +231,47 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
     setLocalSuccessMsg('Perfil atualizado com sucesso!');
   };
 
-  const handleGalleryDeviceUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleGalleryDeviceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    (Array.from(files) as File[]).forEach((file) => {
-      if (file.size > 8 * 1024 * 1024) return;
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          const updatedList = [...photosList, reader.result];
-          setPhotosList(updatedList);
-          onSaveProducer({ ...producer, galleryImages: updatedList });
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const newImages: string[] = [];
+    for (const file of Array.from(files) as File[]) {
+      if (file.size > 15 * 1024 * 1024) continue;
+      try {
+        const compressed = await compressImageFile(file, {
+          maxWidth: 1024,
+          maxHeight: 1024,
+          quality: 0.78,
+        });
+        if (compressed) newImages.push(compressed);
+      } catch {
+        // ignore invalid image
+      }
+    }
+    if (newImages.length > 0) {
+      const updatedList = [...photosList, ...newImages];
+      setPhotosList(updatedList);
+      onSaveProducer({ ...producer, galleryImages: updatedList });
+    }
     e.target.value = '';
   };
 
-  const handleModalMediaUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'cover') => {
+  const handleModalMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'cover') => {
     const file = e.target.files?.[0];
-    if (!file || file.size > 8 * 1024 * 1024) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        if (target === 'avatar') setAvatar(reader.result);
-        else setCoverImage(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    if (!file || file.size > 15 * 1024 * 1024) return;
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: target === 'avatar' ? 512 : 1280,
+        maxHeight: target === 'avatar' ? 512 : 720,
+        quality: 0.78,
+      });
+      if (target === 'avatar') setAvatar(compressed);
+      else setCoverImage(compressed);
+    } catch {
+      // ignore invalid image
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleRemovePhoto = (idx: number) => {
@@ -268,20 +280,27 @@ export const EntrepreneurProfileModal: React.FC<EntrepreneurProfileModalProps> =
     onSaveProducer({ ...producer, galleryImages: updatedList });
   };
 
-  const handleReviewPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleReviewPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    (Array.from(files) as File[]).forEach((file: File) => {
-      if (file.size > 6 * 1024 * 1024) return;
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setReviewPhotos((prev) => [...prev, reader.result as string]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const uploaded: string[] = [];
+    for (const file of Array.from(files) as File[]) {
+      if (file.size > 15 * 1024 * 1024) continue;
+      try {
+        const compressed = await compressImageFile(file, {
+          maxWidth: 960,
+          maxHeight: 960,
+          quality: 0.76,
+        });
+        if (compressed) uploaded.push(compressed);
+      } catch {
+        // ignore invalid image
+      }
+    }
+    if (uploaded.length > 0) {
+      setReviewPhotos((prev) => [...prev, ...uploaded]);
+    }
     e.target.value = '';
   };
 

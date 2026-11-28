@@ -167,14 +167,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
 
     // 3. Sync Supabase session & restore full saved profile from Supabase when configured
-    if (isSupabaseConfigured() && foundUser.email) {
+    if (isSupabaseConfigured() && foundUser.email && foundUser.id !== 'usr_admin') {
+      const isUuidAccount = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(foundUser.id);
       try {
         const supaRes = await authService.signIn(foundUser.email, password);
         if (supaRes?.error) {
+          const errLower = supaRes.error.toLowerCase();
           if (
-            supaRes.error.toLowerCase().includes('bloqueada') ||
-            supaRes.error.toLowerCase().includes('confirmação') ||
-            supaRes.error.toLowerCase().includes('confirm')
+            errLower.includes('bloqueada') ||
+            errLower.includes('confirmação') ||
+            errLower.includes('confirm') ||
+            (isUuidAccount && !errLower.includes('internet') && !errLower.includes('conexão'))
           ) {
             setLoginError(supaRes.error);
             return;
@@ -189,7 +192,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           StorageService.setCurrentUser(foundUser);
         }
       } catch {
-        // Keep verified session
+        // Keep verified session if offline
       }
     }
 

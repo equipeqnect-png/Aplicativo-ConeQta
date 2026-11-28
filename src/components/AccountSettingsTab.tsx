@@ -16,8 +16,9 @@ import {
 } from 'lucide-react';
 import { AppUser } from '../types';
 import { StorageService } from '../services/storage';
-import { authService, producersService } from '../services/supabaseClient';
+import { authService, supabase, producersService } from '../services/supabaseClient';
 import { AvatarDisplay, ColorPalettePicker } from './ProfileMedia';
+import { compressImageFile } from '../utils/image';
 
 interface AccountSettingsTabProps {
   currentUser: AppUser;
@@ -159,23 +160,27 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
     }
   };
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 6 * 1024 * 1024) {
-      setAvatarError('A imagem selecionada é muito grande. Escolha uma foto de até 6MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setAvatarError('A imagem selecionada é muito grande. Escolha uma foto de até 15MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        setAvatar(reader.result);
-        setAvatarError('');
-        setAvatarSuccess('');
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 512,
+        maxHeight: 512,
+        quality: 0.8,
+      });
+      setAvatar(compressed);
+      setAvatarError('');
+      setAvatarSuccess('');
+    } catch {
+      setAvatarError('Não foi possível processar a imagem selecionada.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const accentBtnClass =
@@ -318,18 +323,36 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
         setDeleteError('Informe sua senha atual para confirmar a exclusão da conta.');
         return;
       }
-      try {
-        const verifyResp = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier: currentUser.email, password: deletePasswordConfirm }),
-        });
-        if (verifyResp.status === 401) {
-          setDeleteError('A senha atual informada está incorreta.');
-          return;
+      let verified = false;
+      if (supabase && currentUser.email) {
+        try {
+          const { error: pwErr } = await supabase.auth.signInWithPassword({
+            email: currentUser.email,
+            password: deletePasswordConfirm,
+          });
+          if (pwErr) {
+            setDeleteError('A senha atual informada está incorreta.');
+            return;
+          }
+          verified = true;
+        } catch {
+          // continue to API fallback
         }
-      } catch {
-        // allow fallback if offline
+      }
+      if (!verified) {
+        try {
+          const verifyResp = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: currentUser.email, password: deletePasswordConfirm }),
+          });
+          if (verifyResp.status === 401) {
+            setDeleteError('A senha atual informada está incorreta.');
+            return;
+          }
+        } catch {
+          // allow fallback if offline
+        }
       }
     }
 

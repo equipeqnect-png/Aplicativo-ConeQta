@@ -275,15 +275,13 @@ export default function App() {
     const syncRemote = async () => {
       if (currentUser?.role === 'producer') {
         const currentProducers = StorageService.getProducers();
-        const hasProducer = currentProducers.some((p) => p.id === prod.producerId);
-        if (!hasProducer) {
-          const ensuredProducer = {
-            ...buildProducerFromUser(currentUser),
-            id: prod.producerId,
-          };
-          await producersService.upsert(ensuredProducer, currentUser.id).catch(() => {});
-          setProducers(StorageService.getProducers());
-        }
+        const existingProducer = currentProducers.find((p) => p.id === prod.producerId);
+        const ensuredProducer = existingProducer || {
+          ...buildProducerFromUser(currentUser),
+          id: prod.producerId,
+        };
+        await producersService.upsert(ensuredProducer, currentUser.id).catch(() => {});
+        setProducers(StorageService.getProducers());
       }
 
       if (exists) {

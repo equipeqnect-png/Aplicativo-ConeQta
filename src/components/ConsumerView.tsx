@@ -23,6 +23,7 @@ import { Product, Producer, AppUser, ProducerStory, ReviewItem, Order } from '..
 import { UserAddressConfig, StorageService } from '../services/storage';
 import { authService } from '../services/supabaseClient';
 import { formatWhatsappWith55 } from '../utils/phone';
+import { compressImageFile } from '../utils/image';
 import { StoriesBar } from './StoriesBar';
 import { StoryViewerModal } from './StoryViewerModal';
 import { StoryPostModal } from './StoryPostModal';
@@ -131,23 +132,27 @@ export const ConsumerView: React.FC<ConsumerViewProps> = ({
     profileAvatar !== (currentUser.avatar || '') ||
     profileAvatarBgColor !== (currentUser.avatarBgColor || '#4E553D');
 
-  const handleConsumerAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleConsumerAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 6 * 1024 * 1024) {
-      setProfileSaveError('A imagem selecionada é muito grande. Escolha uma foto de até 6MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setProfileSaveError('A imagem selecionada é muito grande. Escolha uma foto de até 15MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        setProfileAvatar(reader.result);
-        setProfileSaveError('');
-        setProfileSaveSuccess('');
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 512,
+        maxHeight: 512,
+        quality: 0.8,
+      });
+      setProfileAvatar(compressed);
+      setProfileSaveError('');
+      setProfileSaveSuccess('');
+    } catch {
+      setProfileSaveError('Não foi possível processar a imagem selecionada.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleSaveConsumerProfile = async (e: React.FormEvent) => {

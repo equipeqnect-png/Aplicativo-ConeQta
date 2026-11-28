@@ -120,6 +120,17 @@ export function reconcileProducersWithUsers(producers: Producer[], users: AppUse
 }
 
 export class StorageService {
+  private static safeSetItem(key: string, value: string): boolean {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return false;
+      localStorage.setItem(key, value);
+      return true;
+    } catch (err) {
+      console.warn(`LocalStorage quota/write warning for "${key}":`, err);
+      return false;
+    }
+  }
+
   private static purgeDemoMockDataOnce(): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
@@ -228,7 +239,7 @@ export class StorageService {
       const users: AppUser[] = usersRaw ? JSON.parse(usersRaw) : [];
       const reconciled = reconcileProducersWithUsers(parsed, users);
       if (!data || reconciled.length !== parsed.length) {
-        localStorage.setItem(PRODUCERS_KEY, JSON.stringify(reconciled));
+        this.safeSetItem(PRODUCERS_KEY, JSON.stringify(reconciled));
       }
       return reconciled;
     } catch {
@@ -239,7 +250,7 @@ export class StorageService {
   static setProducers(producers: Producer[]): void {
     const fakeIds = new Set(['prod_vivian', 'prod_leo']);
     const cleaned = producers.filter((p) => p?.id && !fakeIds.has(p.id));
-    localStorage.setItem(PRODUCERS_KEY, JSON.stringify(cleaned));
+    this.safeSetItem(PRODUCERS_KEY, JSON.stringify(cleaned));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
   }
 
@@ -251,7 +262,7 @@ export class StorageService {
     } else {
       producers.unshift(producer);
     }
-    localStorage.setItem(PRODUCERS_KEY, JSON.stringify(producers));
+    this.safeSetItem(PRODUCERS_KEY, JSON.stringify(producers));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
 
     // Asynchronous backend database persistence
@@ -264,16 +275,16 @@ export class StorageService {
 
   static deleteProducer(producerId: string): void {
     const producers = this.getProducers().filter((p) => p.id !== producerId);
-    localStorage.setItem(PRODUCERS_KEY, JSON.stringify(producers));
+    this.safeSetItem(PRODUCERS_KEY, JSON.stringify(producers));
 
     const products = this.getProducts().filter((p) => p.producerId !== producerId);
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
+    this.safeSetItem(PRODUCTS_KEY, JSON.stringify(products));
 
     const stories = this.getStories(true).filter((s) => s.producerId !== producerId);
-    localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
+    this.safeSetItem(STORIES_KEY, JSON.stringify(stories));
 
     const reviews = this.getReviews().filter((r) => r.producerId !== producerId);
-    localStorage.setItem(REVIEWS_KEY, JSON.stringify(reviews));
+    this.safeSetItem(REVIEWS_KEY, JSON.stringify(reviews));
 
     window.dispatchEvent(new Event('coneqta_storage_updated'));
     window.dispatchEvent(new Event('coneqta_stories_updated'));
@@ -289,7 +300,7 @@ export class StorageService {
     try {
       const data = localStorage.getItem(PRODUCTS_KEY);
       if (!data) {
-        localStorage.setItem(PRODUCTS_KEY, JSON.stringify(INITIAL_PRODUCTS));
+        this.safeSetItem(PRODUCTS_KEY, JSON.stringify(INITIAL_PRODUCTS));
         return INITIAL_PRODUCTS;
       }
       return JSON.parse(data);
@@ -299,7 +310,7 @@ export class StorageService {
   }
 
   static setProducts(products: Product[]): void {
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
+    this.safeSetItem(PRODUCTS_KEY, JSON.stringify(products));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
   }
 
@@ -311,7 +322,7 @@ export class StorageService {
     } else {
       products.unshift(product);
     }
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
+    this.safeSetItem(PRODUCTS_KEY, JSON.stringify(products));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
 
     // Asynchronous backend database persistence
@@ -324,7 +335,7 @@ export class StorageService {
 
   static deleteProduct(productId: string): void {
     const products = this.getProducts().filter((p) => p.id !== productId);
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
+    this.safeSetItem(PRODUCTS_KEY, JSON.stringify(products));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
 
     fetch(`/api/products/${productId}`, {
@@ -337,7 +348,7 @@ export class StorageService {
     const product = products.find((p) => p.id === productId);
     if (product) {
       product.clicksCount = (product.clicksCount || 0) + 1;
-      localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
+      this.safeSetItem(PRODUCTS_KEY, JSON.stringify(products));
       window.dispatchEvent(new Event('coneqta_storage_updated'));
     }
   }
@@ -492,7 +503,7 @@ export class StorageService {
     }
 
     const merged = Array.from(byKey.values());
-    localStorage.setItem(USERS_KEY, JSON.stringify(merged));
+    this.safeSetItem(USERS_KEY, JSON.stringify(merged));
     return merged;
   }
 
@@ -501,17 +512,23 @@ export class StorageService {
     const deletedIds = this.getDeletedUserIds();
     if (deletedIds.has(user.id)) {
       deletedIds.delete(user.id);
-      localStorage.setItem(DELETED_USERS_KEY, JSON.stringify(Array.from(deletedIds)));
+      this.safeSetItem(DELETED_USERS_KEY, JSON.stringify(Array.from(deletedIds)));
     }
 
-    const users = this.getUsers();
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    const users = this.getUsers().filter((u) => {
+      if (u.id === user.id) return true;
+      // Avoid stale duplicate user with same email after delete + re-register
+      if (cleanEmail && (u.email || '').trim().toLowerCase() === cleanEmail) return false;
+      return true;
+    });
     const idx = users.findIndex(u => u.id === user.id);
     if (idx >= 0) {
       users[idx] = user;
     } else {
       users.unshift(user);
     }
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
+    this.safeSetItem(USERS_KEY, JSON.stringify(users));
     window.dispatchEvent(new Event('coneqta_storage_updated'));
 
     const { password: _pw, ...safeUserPayload } = user;
@@ -523,6 +540,10 @@ export class StorageService {
   }
 
   static deleteUser(userId: string, fallbackUser?: AppUser): void {
+    void this.deleteUserAsync(userId, fallbackUser);
+  }
+
+  static async deleteUserAsync(userId: string, fallbackUser?: AppUser): Promise<void> {
     const users = this.getUsers();
     const localTarget = users.find(u => u.id === userId);
     const targetUser = localTarget || fallbackUser;
@@ -538,8 +559,8 @@ export class StorageService {
     const deletedIds = this.getDeletedUserIds();
     deletedIds.add(userId);
     if (localTarget && localTarget.id !== userId) deletedIds.add(localTarget.id);
-    localStorage.setItem(DELETED_USERS_KEY, JSON.stringify(Array.from(deletedIds)));
-    localStorage.setItem(USERS_KEY, JSON.stringify(remainingUsers));
+    this.safeSetItem(DELETED_USERS_KEY, JSON.stringify(Array.from(deletedIds)));
+    this.safeSetItem(USERS_KEY, JSON.stringify(remainingUsers));
 
     const producerIdsToRemove = new Set<string>();
     if (targetUser && targetUser.role === 'producer') {
@@ -565,9 +586,13 @@ export class StorageService {
     }
     const queryStr = params.toString() ? `?${params.toString()}` : '';
 
-    fetch(`/api/users/${encodeURIComponent(userId)}${queryStr}`, {
-      method: 'DELETE',
-    }).catch(err => console.warn('API delete user warning:', err));
+    try {
+      await fetch(`/api/users/${encodeURIComponent(userId)}${queryStr}`, {
+        method: 'DELETE',
+      });
+    } catch (err) {
+      console.warn('API delete user warning:', err);
+    }
   }
 
   // Seals
@@ -930,7 +955,7 @@ export class StorageService {
   }
 
   static setCurrentUser(user: AppUser): void {
-    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+    this.safeSetItem(CURRENT_USER_KEY, JSON.stringify(user));
     window.dispatchEvent(new Event('coneqta_user_changed'));
   }
 }

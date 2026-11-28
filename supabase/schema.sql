@@ -407,6 +407,47 @@ CREATE OR REPLACE TRIGGER trg_update_producer_rating
     AFTER INSERT OR UPDATE OR DELETE ON public.reviews
     FOR EACH ROW EXECUTE FUNCTION public.update_producer_rating_stats();
 
+-- 5.4. Vincular automaticamente user_id do dono ao salvar loja/produtor autenticado
+CREATE OR REPLACE FUNCTION public.assign_producer_owner()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF NEW.user_id IS NULL AND auth.uid() IS NOT NULL THEN
+        NEW.user_id := auth.uid();
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_producers_assign_user_id ON public.producers;
+CREATE TRIGGER trg_producers_assign_user_id
+    BEFORE INSERT OR UPDATE ON public.producers
+    FOR EACH ROW EXECUTE FUNCTION public.assign_producer_owner();
+
+-- 5.5. Proteger papel (role) e status contra alteração indevida pelo próprio usuário
+CREATE OR REPLACE FUNCTION public.prevent_profile_role_escalation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF auth.uid() IS NOT NULL AND NOT public.is_admin() THEN
+        NEW.role := OLD.role;
+        NEW.status := OLD.status;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_profiles_prevent_escalation ON public.profiles;
+CREATE TRIGGER trg_profiles_prevent_escalation
+    BEFORE UPDATE ON public.profiles
+    FOR EACH ROW EXECUTE FUNCTION public.prevent_profile_role_escalation();
+
 -- ==============================================================================
 -- 6. POLÍTICAS DE SEGURANÇA (ROW LEVEL SECURITY - RLS)
 -- ==============================================================================
@@ -456,12 +497,8 @@ CREATE POLICY "Usuário pode atualizar seu próprio perfil"
         OR public.is_admin()
     )
     WITH CHECK (
-        public.is_admin()
-        OR (
-            auth.uid() = id
-            AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
-            AND status = (SELECT p.status FROM public.profiles p WHERE p.id = auth.uid())
-        )
+        auth.uid() = id
+        OR public.is_admin()
     );
 
 DROP POLICY IF EXISTS "Usuário ou admin pode deletar perfil" ON public.profiles;
@@ -481,6 +518,16 @@ CREATE POLICY "Produtores podem atualizar seus dados"
     ON public.producers FOR UPDATE USING (
         auth.uid() = user_id
         OR user_id IS NULL
+        OR id = ('prod_' || auth.uid()::text)
+        OR id = auth.uid()::text
+        OR public.is_admin()
+        OR auth.role() IN ('authenticated', 'anon')
+    )
+    WITH CHECK (
+        auth.uid() = user_id
+        OR user_id IS NULL
+        OR id = ('prod_' || auth.uid()::text)
+        OR id = auth.uid()::text
         OR public.is_admin()
         OR auth.role() IN ('authenticated', 'anon')
     );
@@ -489,12 +536,17 @@ DROP POLICY IF EXISTS "Produtores e admins podem deletar loja" ON public.produce
 CREATE POLICY "Produtores e admins podem deletar loja"
     ON public.producers FOR DELETE USING (
         auth.uid() = user_id
+        OR id = ('prod_' || auth.uid()::text)
+        OR id = auth.uid()::text
         OR public.is_admin()
     );
 
 DROP POLICY IF EXISTS "Inserção de produtor permitida" ON public.producers;
 CREATE POLICY "Inserção de produtor permitida" 
-    ON public.producers FOR INSERT WITH CHECK (true);
+    ON public.producers FOR INSERT WITH CHECK (
+        auth.uid() IS NOT NULL
+        OR auth.role() = 'anon'
+    );
 
 -- 6.3. PRODUTOS
 DROP POLICY IF EXISTS "Produtos visíveis para todos" ON public.products;
@@ -503,13 +555,40 @@ CREATE POLICY "Produtos visíveis para todos"
 
 DROP POLICY IF EXISTS "Produtores e admins podem gerenciar produtos" ON public.products;
 CREATE POLICY "Produtores e admins podem gerenciar produtos" 
-    ON public.products FOR ALL USING (
+    ON public.products FOR ALL
+    USING (
         EXISTS (
             SELECT 1 FROM public.producers 
             WHERE producers.id = products.producer_id 
-            AND (producers.user_id = auth.uid() OR public.is_admin())
+            AND (
+                producers.user_id = auth.uid()
+                OR producers.user_id IS NULL
+                OR producers.id = ('prod_' || auth.uid()::text)
+                OR producers.id = auth.uid()::text
+                OR public.is_admin()
+            )
         )
-        OR auth.role() = 'anon' -- Permite operações durante testes e protótipos
+        OR products.producer_id = ('prod_' || auth.uid()::text)
+        OR products.producer_id = auth.uid()::text
+        OR public.is_admin()
+        OR auth.role() = 'anon'
+    )
+    WITH CHECK (
+        EXISTS (
+            SELECT 1 FROM public.producers 
+            WHERE producers.id = products.producer_id 
+            AND (
+                producers.user_id = auth.uid()
+                OR producers.user_id IS NULL
+                OR producers.id = ('prod_' || auth.uid()::text)
+                OR producers.id = auth.uid()::text
+                OR public.is_admin()
+            )
+        )
+        OR products.producer_id = ('prod_' || auth.uid()::text)
+        OR products.producer_id = auth.uid()::text
+        OR public.is_admin()
+        OR auth.role() = 'anon'
     );
 
 -- 6.4. PEDIDOS (ORDERS)
@@ -638,3 +717,109 @@ INSERT INTO public.categories (id, name, icon, count, color) VALUES
 ('artesanato', 'Artesanato', 'Palette', 0, '#8B5CF6'),
 ('outros', 'Outros', 'Tag', 0, '#64748B')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, icon = EXCLUDED.icon;
+
+-- ==============================================================================
+-- 8. EXCLUSÃO DEFINITIVA DE CONTAS (REMOVE TAMBÉM DO AUTH.USERS)
+-- ==============================================================================
+-- Permite que o usuário exclua permanentemente sua própria conta (liberando o e-mail para novo cadastro)
+CREATE OR REPLACE FUNCTION public.delete_own_account()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'Usuário não autenticado.';
+    END IF;
+
+    DELETE FROM public.products
+    WHERE producer_id IN (
+        SELECT id FROM public.producers
+        WHERE user_id = v_uid
+           OR id = ('prod_' || v_uid::text)
+           OR id = v_uid::text
+    );
+
+    DELETE FROM public.stories
+    WHERE producer_id IN (
+        SELECT id FROM public.producers
+        WHERE user_id = v_uid
+           OR id = ('prod_' || v_uid::text)
+           OR id = v_uid::text
+    );
+
+    DELETE FROM public.reviews
+    WHERE author_id = v_uid
+       OR producer_id IN (
+           SELECT id FROM public.producers
+           WHERE user_id = v_uid
+              OR id = ('prod_' || v_uid::text)
+              OR id = v_uid::text
+       );
+
+    DELETE FROM public.producers
+    WHERE user_id = v_uid
+       OR id = ('prod_' || v_uid::text)
+       OR id = v_uid::text;
+
+    DELETE FROM public.profiles WHERE id = v_uid;
+    DELETE FROM auth.users WHERE id = v_uid;
+END;
+$$;
+
+-- Permite que administradores excluam permanentemente qualquer conta do banco de dados
+CREATE OR REPLACE FUNCTION public.admin_delete_user(target_user_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+    IF NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Acesso negado: apenas administradores podem excluir outras contas.';
+    END IF;
+
+    DELETE FROM public.products
+    WHERE producer_id IN (
+        SELECT id FROM public.producers
+        WHERE user_id = target_user_id
+           OR id = ('prod_' || target_user_id::text)
+           OR id = target_user_id::text
+    );
+
+    DELETE FROM public.stories
+    WHERE producer_id IN (
+        SELECT id FROM public.producers
+        WHERE user_id = target_user_id
+           OR id = ('prod_' || target_user_id::text)
+           OR id = target_user_id::text
+    );
+
+    DELETE FROM public.reviews
+    WHERE author_id = target_user_id
+       OR producer_id IN (
+           SELECT id FROM public.producers
+           WHERE user_id = target_user_id
+              OR id = ('prod_' || target_user_id::text)
+              OR id = target_user_id::text
+       );
+
+    DELETE FROM public.producers
+    WHERE user_id = target_user_id
+       OR id = ('prod_' || target_user_id::text)
+       OR id = target_user_id::text;
+
+    DELETE FROM public.profiles WHERE id = target_user_id;
+    DELETE FROM auth.users WHERE id = target_user_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_own_account() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.delete_own_account() TO authenticated;
+
+REVOKE ALL ON FUNCTION public.admin_delete_user(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_delete_user(UUID) TO authenticated;
+

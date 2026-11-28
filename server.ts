@@ -11,7 +11,7 @@ dotenv.config({ override: true });
 const app = express();
 const PORT = 3000;
 
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "25mb" }));
 
 // Local JSON Database Persistence
 const DB_FILE = path.join(process.cwd(), "db.json");
@@ -495,26 +495,35 @@ app.get("/api/products", (_req, res) => {
 
 app.post("/api/products", (req, res) => {
   const db = readDb();
+  const productId = req.body.id || `prod_${Date.now()}`;
   const newProduct = {
     ...req.body,
-    id: req.body.id || `prod_${Date.now()}`
+    id: productId,
   };
   db.products = db.products || [];
-  db.products.unshift(newProduct);
+  const existingIdx = db.products.findIndex((p: any) => p.id === productId);
+  if (existingIdx >= 0) {
+    db.products[existingIdx] = { ...db.products[existingIdx], ...newProduct };
+  } else {
+    db.products.unshift(newProduct);
+  }
   writeDb(db);
-  res.json({ success: true, product: newProduct });
+  res.json({ success: true, product: existingIdx >= 0 ? db.products[existingIdx] : newProduct });
 });
 
 app.put("/api/products/:id", (req, res) => {
   const db = readDb();
   db.products = db.products || [];
-  const index = db.products.findIndex((p) => p.id === req.params.id);
+  const index = db.products.findIndex((p: any) => p.id === req.params.id);
   if (index >= 0) {
-    db.products[index] = { ...db.products[index], ...req.body };
+    db.products[index] = { ...db.products[index], ...req.body, id: req.params.id };
     writeDb(db);
     res.json({ success: true, product: db.products[index] });
   } else {
-    res.status(404).json({ error: "Produto não encontrado" });
+    const inserted = { ...req.body, id: req.params.id };
+    db.products.unshift(inserted);
+    writeDb(db);
+    res.json({ success: true, product: inserted });
   }
 });
 

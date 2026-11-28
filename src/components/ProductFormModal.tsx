@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Package, Wrench, Camera, Upload, Trash2, Image as ImageIcon, Save } from 'lucide-react';
+import { X, Package, Wrench, Camera, Upload, Trash2, Image as ImageIcon, Save, AlertCircle } from 'lucide-react';
 import { Product, Producer } from '../types';
+import { compressImageFile } from '../utils/image';
 
 interface ProductFormModalProps {
   isOpen: boolean;
@@ -31,42 +32,66 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [harvestDate, setHarvestDate] = useState(productToEdit?.harvestDate || 'Disponível no catálogo');
   const [images, setImages] = useState<string[]>(productToEdit?.images?.filter(Boolean) || []);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [formError, setFormError] = useState('');
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
+      const defaultCat =
+        currentProducer.category && currentProducer.category !== 'outros'
+          ? currentProducer.category
+          : 'produtos_agricolas';
       setItemType(productToEdit?.itemType || 'produto');
       setTitle(productToEdit?.title || '');
       setDescription(productToEdit?.description || '');
       setPrice(productToEdit ? productToEdit.price.toString() : '');
       setUnit(productToEdit?.unit || 'Unidade');
-      setCategory(productToEdit?.category || currentProducer.category || 'produtos_agricolas');
+      setCategory(productToEdit?.category || defaultCat);
       setCustomCategory(productToEdit?.customCategory || '');
       setStock(productToEdit ? productToEdit.stock.toString() : '10');
       setHarvestDate(productToEdit?.harvestDate || 'Disponível no catálogo');
       setImages(productToEdit?.images?.filter(Boolean) || []);
       setPhotoUrlInput('');
+      setFormError('');
+      setIsProcessingPhoto(false);
     }
   }, [isOpen, productToEdit, currentProducer.category]);
 
   if (!isOpen) return null;
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    (Array.from(files) as File[]).forEach((file: File) => {
-      if (!file.type.startsWith('image/')) return;
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const result = reader.result as string;
-        if (result) {
-          setImages((prev) => [...prev, result]);
+    setFormError('');
+    setIsProcessingPhoto(true);
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of Array.from(files) as File[]) {
+        if (!file.type.startsWith('image/')) continue;
+        if (file.size > 15 * 1024 * 1024) {
+          setFormError('Alguma imagem excede 15MB. Escolha fotos menores.');
+          continue;
         }
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
+        const compressed = await compressImageFile(file, {
+          maxWidth: 960,
+          maxHeight: 960,
+          quality: 0.78,
+        });
+        if (compressed) {
+          uploadedUrls.push(compressed);
+        }
+      }
+      if (uploadedUrls.length > 0) {
+        setImages((prev) => [...prev, ...uploadedUrls]);
+      }
+    } catch {
+      setFormError('Não foi possível processar a imagem selecionada. Tente outra foto.');
+    } finally {
+      setIsProcessingPhoto(false);
+      e.target.value = '';
+    }
   };
 
   const handleAddPhotoUrl = () => {
@@ -82,8 +107,23 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !price) return;
-    if (category === 'outros' && !customCategory.trim()) return;
+    setFormError('');
+
+    if (!title.trim()) {
+      setFormError('Informe o nome do produto ou serviço antes de salvar.');
+      return;
+    }
+
+    const parsedPrice = parseFloat(String(price).replace(',', '.'));
+    if (!price || Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      setFormError('Informe um preço válido (ex: 15.00).');
+      return;
+    }
+
+    if (category === 'outros' && !customCategory.trim()) {
+      setFormError('Descreva a categoria personalizada no campo "Descreva a categoria".');
+      return;
+    }
 
     const finalImages = images.length > 0 ? images : [DEFAULT_FALLBACK_IMAGE];
 
@@ -96,12 +136,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       itemType,
       title: title.trim(),
       description: description.trim() || 'Item cadastrado no catálogo oficial ConeQta Queimados.',
-      price: parseFloat(price) || 0,
+      price: parsedPrice,
       unit,
       category,
       customCategory: category === 'outros' ? customCategory.trim() : undefined,
       images: finalImages,
-      stock: parseInt(stock, 10) || 1,
+      stock: Math.max(0, parseInt(stock, 10) || 1),
       harvestDate,
       organic: productToEdit?.organic ?? false,
       certifications: productToEdit?.certifications || ['familiar'],
@@ -363,6 +403,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </div>
 
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-700 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           <div className="flex gap-2 pt-3">
             <button
               type="button"
@@ -374,10 +421,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             <button
               type="submit"
               id="btn-save-product-modal"
-              className="flex-1 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              disabled={isProcessingPhoto}
+              className="flex-1 py-2.5 bg-[#D35400] hover:bg-[#BA4A00] disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>Salvar Alterações</span>
+              <span>{isProcessingPhoto ? 'Processando foto...' : 'Salvar Alterações'}</span>
             </button>
           </div>
         </form>

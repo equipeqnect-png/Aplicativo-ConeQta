@@ -30,6 +30,11 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isValidUuid(value?: string | null): value is string {
+  return Boolean(value && UUID_REGEX.test(value.trim()));
+}
+
 function mapSupabaseProfileToAppUser(prof: any, fallback: Partial<AppUser> = {}): AppUser {
   const role = (prof?.role || fallback.role || 'consumer') as AppUser['role'];
   const id = prof?.id || fallback.id || '';
@@ -320,14 +325,21 @@ export const authService = {
       if (!session?.user) {
         return StorageService.getCurrentUser();
       }
-      const { data: profile } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', session.user.id)
-        .single();
+        .maybeSingle();
 
-      if (!profile) {
+      if (profileError) {
         return StorageService.getCurrentUser();
+      }
+
+      // If Supabase Auth session exists but profile was permanently deleted, sign out immediately
+      if (!profile) {
+        await supabase.auth.signOut().catch(() => {});
+        StorageService.logout();
+        return null;
       }
 
       const mapped = mapSupabaseProfileToAppUser(profile);
@@ -372,6 +384,11 @@ export const authService = {
       const { data: { session } } = await supabase.auth.getSession();
       const targetId = session?.user?.id || user.id;
 
+      // Local-only legacy IDs cannot match UUID column in Supabase profiles
+      if (!isValidUuid(targetId)) {
+        return true;
+      }
+
       const basePayload = {
         name: user.name,
         cpf: user.cpf || null,
@@ -389,19 +406,44 @@ export const authService = {
         cover_bg_color: user.coverBgColor || '#1F6B38',
       };
 
-      const { error: updateErr } = await supabase
+      let { data: updatedRows, error: updateErr } = await supabase
         .from('profiles')
         .update(fullPayload)
-        .eq('id', targetId);
+        .eq('id', targetId)
+        .select('id');
 
       if (updateErr) {
         const msg = (updateErr.message || '').toLowerCase();
-        if (msg.includes('avatar_bg_color') || msg.includes('cover_bg_color')) {
-          await supabase
+        if (msg.includes('avatar_bg_color') || msg.includes('cover_bg_color') || updateErr.code === '42703' || updateErr.code === 'PGRST204') {
+          const retry = await supabase
             .from('profiles')
             .update(basePayload)
-            .eq('id', targetId);
+            .eq('id', targetId)
+            .select('id');
+          updatedRows = retry.data;
+          updateErr = retry.error;
         }
+      }
+
+      // If no row matched (e.g., user existed before schema.sql ran), insert/upsert profile row
+      if (!updateErr && (!updatedRows || updatedRows.length === 0) && session?.user) {
+        const safeRole = user.role === 'producer' ? 'producer' : 'consumer';
+        const insertPayload = {
+          id: targetId,
+          email: (user.email || session.user.email || '').toLowerCase(),
+          role: safeRole,
+          status: 'ativo',
+          verified: true,
+          ...fullPayload,
+        };
+        const { error: upsertErr } = await supabase
+          .from('profiles')
+          .upsert(insertPayload, { onConflict: 'id' });
+        if (upsertErr) {
+          console.warn('Supabase profile upsert fallback warning:', upsertErr);
+        }
+      } else if (updateErr) {
+        console.warn('Supabase updateUserProfile warning:', updateErr);
       }
 
       if (session?.user) {
@@ -417,9 +459,10 @@ export const authService = {
           }
         }).catch(() => {});
       }
-      return true;
-    } catch {
-      return true;
+      return !updateErr;
+    } catch (err) {
+      console.warn('Supabase updateUserProfile exception:', err);
+      return false;
     }
   },
 
@@ -523,17 +566,28 @@ export const authService = {
   },
 
   async deleteUserAccount(user: AppUser): Promise<{ success: boolean }> {
-    StorageService.deleteUser(user.id, user);
+    await StorageService.deleteUserAsync(user.id, user);
 
     if (supabase) {
       try {
-        if (user.role === 'producer') {
-          const targetProducerId = user.producerId || user.farmId || `prod_${user.id}`;
-          await supabase.from('products').delete().eq('producer_id', targetProducerId);
-          await supabase.from('producers').delete().eq('id', targetProducerId);
+        // Call SECURITY DEFINER RPC that deletes products, producers, profiles AND auth.users
+        const { error: rpcErr } = await supabase.rpc('delete_own_account');
+
+        if (rpcErr) {
+          console.warn('Supabase delete_own_account RPC fallback:', rpcErr.message);
+          if (user.role === 'producer') {
+            const targetProducerId = user.producerId || user.farmId || `prod_${user.id}`;
+            await supabase.from('products').delete().eq('producer_id', targetProducerId);
+            await supabase.from('producers').delete().eq('id', targetProducerId);
+            if (isValidUuid(user.id)) {
+              await supabase.from('producers').delete().eq('user_id', user.id);
+            }
+          }
+          if (isValidUuid(user.id)) {
+            await supabase.from('profiles').delete().eq('id', user.id);
+          }
         }
-        await supabase.from('profiles').delete().eq('id', user.id);
-        await supabase.auth.signOut();
+        await supabase.auth.signOut().catch(() => {});
       } catch (err) {
         console.warn('Supabase account cleanup warning:', err);
       }
@@ -614,20 +668,34 @@ export const usersService = {
   },
 
   async deleteByAdmin(user: AppUser): Promise<boolean> {
-    StorageService.deleteUser(user.id, user);
+    await StorageService.deleteUserAsync(user.id, user);
 
     if (!supabase) {
       return true;
     }
 
     try {
+      if (isValidUuid(user.id)) {
+        const { error: rpcErr } = await supabase.rpc('admin_delete_user', {
+          target_user_id: user.id,
+        });
+        if (!rpcErr) {
+          return true;
+        }
+        console.warn('Supabase admin_delete_user RPC fallback:', rpcErr.message);
+      }
+
       if (user.role === 'producer') {
         const targetProducerId = user.producerId || user.farmId || `prod_${user.id}`;
         await supabase.from('products').delete().eq('producer_id', targetProducerId);
         await supabase.from('producers').delete().eq('id', targetProducerId);
-        await supabase.from('producers').delete().eq('user_id', user.id);
+        if (isValidUuid(user.id)) {
+          await supabase.from('producers').delete().eq('user_id', user.id);
+        }
       }
-      await supabase.from('profiles').delete().eq('id', user.id);
+      if (isValidUuid(user.id)) {
+        await supabase.from('profiles').delete().eq('id', user.id);
+      }
     } catch (err) {
       console.warn('Supabase admin user delete warning:', err);
     }
@@ -777,6 +845,13 @@ export const producersService = {
     }
 
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const effectiveOwnerId = isValidUuid(session?.user?.id)
+        ? session!.user.id
+        : isValidUuid(authUserId)
+        ? authUserId
+        : undefined;
+
       const row: any = {
         id: producer.id,
         name: producer.name,
@@ -807,18 +882,28 @@ export const producersService = {
         views_count: producer.viewsCount || 0,
         category: producer.category || 'outros',
       };
-      if (authUserId) {
-        row.user_id = authUserId;
+      if (effectiveOwnerId) {
+        row.user_id = effectiveOwnerId;
       }
 
-      const { error } = await supabase.from('producers').upsert(row, { onConflict: 'id' });
+      let { error } = await supabase.from('producers').upsert(row, { onConflict: 'id' });
       if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes('bg_color'))) {
         const { avatar_bg_color: _a, cover_bg_color: _c, ...legacyRow } = row;
-        const { error: retryErr } = await supabase.from('producers').upsert(legacyRow, { onConflict: 'id' });
-        return !retryErr;
+        const retry = await supabase.from('producers').upsert(legacyRow, { onConflict: 'id' });
+        error = retry.error;
+      }
+      // If user_id FK failed because profiles row didn't exist yet, retry without user_id
+      if (error && error.code === '23503') {
+        const { user_id: _u, ...rowWithoutOwner } = row;
+        const retryNoFk = await supabase.from('producers').upsert(rowWithoutOwner, { onConflict: 'id' });
+        error = retryNoFk.error;
+      }
+      if (error) {
+        console.warn('Supabase producers upsert warning:', error);
       }
       return !error;
-    } catch {
+    } catch (err) {
+      console.warn('Supabase producers upsert exception:', err);
       return false;
     }
   },
@@ -967,38 +1052,79 @@ export const productsService = {
       return product;
     }
 
-    try {
-      const row = {
-        id: product.id,
-        producer_id: product.producerId,
-        producer_name: product.producerName,
-        producer_farm: product.producerFarm,
-        producer_distance_km: product.producerDistanceKm || 0,
-        title: product.title,
-        description: product.description,
-        price: product.price,
-        unit: product.unit,
-        category: product.category,
-        images: product.images,
-        stock: product.stock,
-        harvest_date: product.harvestDate,
-        organic: product.organic,
-        certifications: product.certifications,
-        nutrition_highlights: product.nutritionHighlights,
-        freshness_score: product.freshnessScore,
-        is_seasonal: product.isSeasonal,
-        featured: product.featured,
-        storage_tips: product.storageTips
-      };
+    const row = {
+      id: product.id,
+      producer_id: product.producerId,
+      producer_name: product.producerName,
+      producer_farm: product.producerFarm,
+      producer_distance_km: product.producerDistanceKm || 0,
+      title: product.title,
+      description: product.description,
+      price: product.price,
+      unit: product.unit,
+      category: product.category,
+      images: product.images,
+      stock: product.stock,
+      harvest_date: product.harvestDate,
+      organic: product.organic,
+      certifications: product.certifications,
+      nutrition_highlights: product.nutritionHighlights,
+      freshness_score: product.freshnessScore,
+      is_seasonal: product.isSeasonal,
+      featured: product.featured,
+      storage_tips: product.storageTips
+    };
 
-      await supabase
+    try {
+      const { error } = await supabase
         .from('products')
-        .upsert(row, { onConflict: 'id' })
-        .select()
-        .single();
+        .upsert(row, { onConflict: 'id' });
+
+      if (error) {
+        // Ensure producer record exists remotely with authenticated user_id, then retry product save
+        const { data: { session } } = await supabase.auth.getSession();
+        const existingProducer = StorageService.getProducers().find((p) => p.id === product.producerId);
+        const currentUser = StorageService.getCurrentUser();
+        const producerToSync: Producer = existingProducer || {
+          ...(currentUser ? buildProducerFromUser(currentUser) : {
+            id: product.producerId,
+            name: product.producerName || 'Vendedor ConeQta',
+            farmName: product.producerFarm || 'Loja Local',
+            tagline: 'Produtos e serviços locais em Queimados',
+            bio: '',
+            story: '',
+            avatar: '',
+            coverImage: '',
+            galleryImages: [],
+            location: { city: 'Queimados', state: 'RJ', neighborhood: 'Queimados', distanceKm: 1.0 },
+            rating: 0,
+            reviewCount: 0,
+            certifications: [],
+            phone: '',
+            whatsapp: '',
+            establishedYear: new Date().getFullYear(),
+            harvestDays: ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
+            deliveryMethods: ['Retirada no Local'],
+            specialty: 'Comércio Local',
+            viewsCount: 0,
+            category: 'outros',
+          }),
+          id: product.producerId,
+        };
+        await producersService.upsert(producerToSync, session?.user?.id);
+
+        const { error: retryError } = await supabase
+          .from('products')
+          .upsert(row, { onConflict: 'id' });
+
+        if (retryError) {
+          console.warn('Supabase products create warning:', retryError);
+        }
+      }
 
       return product;
-    } catch {
+    } catch (err) {
+      console.warn('Supabase products create exception:', err);
       return product;
     }
   },
@@ -1006,8 +1132,9 @@ export const productsService = {
   async update(id: string, product: Partial<Product>): Promise<boolean> {
     const all = StorageService.getProducts();
     const existing = all.find(p => p.id === id);
-    if (existing) {
-      StorageService.saveProduct({ ...existing, ...product });
+    const mergedProduct = existing ? { ...existing, ...product } : undefined;
+    if (mergedProduct) {
+      StorageService.saveProduct(mergedProduct);
     }
 
     if (!supabase) {
@@ -1025,10 +1152,16 @@ export const productsService = {
       if (product.category) updateData.category = product.category;
       if (product.harvestDate !== undefined) updateData.harvest_date = product.harvestDate;
 
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from('products')
         .update(updateData)
-        .eq('id', id);
+        .eq('id', id)
+        .select('id');
+
+      if ((error || !updatedRows || updatedRows.length === 0) && mergedProduct) {
+        await this.create(mergedProduct);
+        return true;
+      }
 
       return !error;
     } catch {

@@ -42,6 +42,7 @@ import { ProductFormModal } from './ProductFormModal';
 import { StorageService } from '../services/storage';
 import { authService, productsService } from '../services/supabaseClient';
 import { formatWhatsappWith55 } from '../utils/phone';
+import { compressImageFile } from '../utils/image';
 import { StoryPostModal } from './StoryPostModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { EntrepreneurProfileModal } from './EntrepreneurProfileModal';
@@ -135,6 +136,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   const [certifications, setCertifications] = useState<Certification[]>(currentProducer.certifications || ['familiar']);
 
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
+  const [saveErrorMsg, setSaveErrorMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Catalog feedback & explicit save state
@@ -194,29 +196,39 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
     };
   }, [currentProducer.id]);
 
-  // File Upload Handlers (converts local images into base64 URLs)
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'cover' | 'gallery') => {
+  // File Upload Handlers (comprime e converte imagens locais para salvar sem estourar cota)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'cover' | 'gallery') => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 8 * 1024 * 1024) {
-      alert('A imagem selecionada é muito grande. Escolha uma foto de até 8MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setSaveErrorMsg('A imagem selecionada é muito grande. Escolha uma foto de até 15MB.');
+      e.target.value = '';
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64 = reader.result as string;
+    setSaveErrorMsg('');
+    try {
+      const options =
+        target === 'avatar'
+          ? { maxWidth: 512, maxHeight: 512, quality: 0.8 }
+          : target === 'cover'
+          ? { maxWidth: 1280, maxHeight: 720, quality: 0.78 }
+          : { maxWidth: 1024, maxHeight: 1024, quality: 0.78 };
+
+      const compressed = await compressImageFile(file, options);
       if (target === 'avatar') {
-        setAvatar(base64);
+        setAvatar(compressed);
       } else if (target === 'cover') {
-        setCoverImage(base64);
+        setCoverImage(compressed);
       } else if (target === 'gallery') {
-        setGalleryImages(prev => [...prev, base64]);
+        setGalleryImages(prev => [...prev, compressed]);
       }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    } catch {
+      setSaveErrorMsg('Não foi possível processar a imagem selecionada. Tente outra foto.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // Days of week
@@ -225,19 +237,38 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
   // Save Producer Handler
   const handleSaveProperty = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    setSaveErrorMsg('');
+    setSaveSuccessMsg('');
+
+    const cleanProducerName = producerName.trim();
+    const cleanFarmName = farmName.trim();
+    const cleanNeighborhood = neighborhood.trim() || currentProducer.location.neighborhood || 'Queimados';
+    const cleanAddress = address.trim() || `${cleanNeighborhood}, Queimados - RJ`;
+    const cleanPhone = phone.trim() || currentProducer.phone || currentUser?.phone || '';
+    const cleanWhatsapp = formatWhatsappWith55(whatsapp.trim() || cleanPhone);
+
+    if (!cleanProducerName) {
+      setSaveErrorMsg('Informe o nome do vendedor / responsável antes de salvar.');
+      return;
+    }
+    if (!cleanFarmName) {
+      setSaveErrorMsg('Informe o nome da sua loja, sítio ou propriedade antes de salvar.');
+      return;
+    }
+
     setIsSaving(true);
 
     const updated: Producer = {
       ...currentProducer,
-      name: producerName.trim() || currentProducer.name,
-      farmName: farmName.trim() || currentProducer.farmName,
+      name: cleanProducerName,
+      farmName: cleanFarmName,
       tagline: tagline.trim(),
       bio: bio.trim(),
       story: story.trim(),
       specialty: specialty.trim(),
       category,
-      phone: phone.trim(),
-      whatsapp: formatWhatsappWith55(whatsapp.trim() || phone.trim()),
+      phone: cleanPhone,
+      whatsapp: cleanWhatsapp,
       avatar: avatar.trim(),
       avatarBgColor,
       coverImage: coverImage.trim(),
@@ -249,8 +280,8 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       certifications,
       location: {
         ...currentProducer.location,
-        address: address.trim(),
-        neighborhood: neighborhood.trim(),
+        address: cleanAddress,
+        neighborhood: cleanNeighborhood,
         city: city.trim() || 'Queimados',
         state: state.trim() || 'RJ',
       }
@@ -277,11 +308,11 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       if (currentUser) {
         const updatedUser: AppUser = {
           ...currentUser,
-          name: producerName.trim() || currentUser.name,
-          phone: phone.trim() || currentUser.phone,
-          farmName: farmName.trim() || currentUser.farmName,
+          name: cleanProducerName || currentUser.name,
+          phone: cleanPhone || currentUser.phone,
+          farmName: cleanFarmName || currentUser.farmName,
           city: city.trim() || currentUser.city,
-          neighborhood: neighborhood.trim() || currentUser.neighborhood,
+          neighborhood: cleanNeighborhood || currentUser.neighborhood,
           avatar: avatar.trim(),
           avatarBgColor,
           coverBgColor,
@@ -299,6 +330,8 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       setTimeout(() => {
         setSaveSuccessMsg('');
       }, 6000);
+    } catch {
+      setSaveErrorMsg('Não foi possível salvar as alterações do perfil. Tente novamente.');
     } finally {
       setIsSaving(false);
     }
@@ -823,7 +856,7 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
       {/* TAB 5: ÁREA COMPLETA PARA EDITAR DADOS DA PROPRIEDADE, CONTATO E FOTOS*/}
       {/* ==================================================================== */}
       {activeTab === 'propriedade' && (
-        <form onSubmit={handleSaveProperty} className="space-y-6 max-w-4xl mx-auto">
+        <form onSubmit={handleSaveProperty} noValidate className="space-y-6 max-w-4xl mx-auto">
           
           {/* Header */}
           <div className="bg-white rounded-3xl p-6 border border-stone-200 shadow-2xs">
@@ -1477,6 +1510,22 @@ export const ProducerView: React.FC<ProducerViewProps> = ({
             </div>
 
           </div>
+
+          {saveErrorMsg && (
+            <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-center justify-between text-xs text-red-700 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+                <span className="font-semibold">{saveErrorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveErrorMsg('')}
+                className="text-red-700 hover:text-red-900 font-bold p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Bottom Save Bar */}
           <div className="bg-white rounded-3xl p-5 border border-stone-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4">
