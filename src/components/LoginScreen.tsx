@@ -9,7 +9,6 @@ import {
   Mail, 
   Phone, 
   MapPin, 
-  CheckCircle2, 
   AlertCircle,
   Building,
   ShoppingBag,
@@ -380,22 +379,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <p className="text-xs text-emerald-100/90 mt-3 font-normal leading-relaxed">
                 Valorize os comércios de bairro e a agricultura familiar do nosso município. Acesso seguro e direto.
               </p>
-            </div>
-
-            {/* Quick Benefits list */}
-            <div className="pt-4 space-y-2 text-xs text-emerald-100/85">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-lime-300 shrink-0" />
-                <span>Cadastro gratuito para moradores e produtores</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-lime-300 shrink-0" />
-                <span>Segurança de dados e acesso individual por senha</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-lime-300 shrink-0" />
-                <span>Painel dedicado para cada tipo de perfil</span>
-              </div>
             </div>
           </div>
 
@@ -812,21 +795,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         </div>
 
-        {onReportProblem && (
-          <div className="mt-6 flex justify-center">
-            <button
-              type="button"
-              id="login-btn-report-problem"
-              onClick={onReportProblem}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-amber-50 border border-stone-200 hover:border-amber-300 text-stone-700 hover:text-amber-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              <span>Relatar Problema</span>
-            </button>
-          </div>
-        )}
-
       </div>
+
+      {onReportProblem && (
+        <div className="w-full max-w-4xl flex justify-center mt-2 pb-2">
+          <button
+            type="button"
+            id="login-btn-report-problem"
+            onClick={onReportProblem}
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/80 hover:bg-amber-50 border border-stone-200/90 hover:border-amber-300 text-stone-600 hover:text-amber-800 text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <AlertTriangle className="w-3 h-3 text-amber-600" />
+            <span>Relatar problema</span>
+          </button>
+        </div>
+      )}
 
     </div>
   );
